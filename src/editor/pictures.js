@@ -294,6 +294,19 @@ export const KvImage = Node.create({
               }
               v.dispatch(trp);
               if (!v.hasFocus()) v.dom.focus({ preventScroll: true });
+              // the text flows anew once the picture has left its old place (the lines it pushed aside close up), so its
+              // paragraph – and the picture with it – may move: correct the offset until it sits where it was let go
+              const atPos = trp.selection.from, wantOff = gr.top - v.dom.getBoundingClientRect().top;
+              const settle = tries => {
+                const n = v.state.doc.nodeAt(atPos); if (!n || n.type.name !== 'image' || !n.attrs.pin) return;
+                const nd = v.nodeDOM(atPos); if (!nd || !nd.isConnected) return;
+                const sc2 = ext.options.getScale() || 1, err = (v.dom.getBoundingClientRect().top + wantOff - nd.getBoundingClientRect().top) / sc2;
+                if (Math.abs(err) <= 0.5) return;
+                v.dispatch(v.state.tr.setNodeMarkup(atPos, undefined, { ...n.attrs, py: Math.round(((n.attrs.py || 0) + err) * 10) / 10 }).setMeta('addToHistory', false));
+                if (tries > 0) requestAnimationFrame(() => requestAnimationFrame(() => settle(tries - 1)));
+              };
+              requestAnimationFrame(() => requestAnimationFrame(() => settle(3)));
+              setTimeout(() => settle(1), 500);                 // once more after the pages have been laid out again
               return;
             }
           }

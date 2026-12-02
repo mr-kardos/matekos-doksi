@@ -163,6 +163,13 @@ const editor = new Editor({
     // plain text: a TeX environment or $$…$$ written over several lines arrives as one formula
     transformPastedText: text => { try { return joinPastedTeX(text); } catch (e) { return text; } },
     handlePaste(view, event) {
+      // Word text with MathType objects: their formulas are read from the clipboard's RTF first
+      const html = event.clipboardData && event.clipboardData.getData('text/html');
+      if (html && hasMathType(html) && !/data-pm-slice/.test(html)) {
+        event.preventDefault();
+        pasteMathType(view, html, event.clipboardData.getData('text/rtf'));
+        return true;
+      }
       const files = Array.from((event.clipboardData && event.clipboardData.files) || []).filter(f => f.type.startsWith('image/'));
       if (!files.length) return false;
       event.preventDefault();

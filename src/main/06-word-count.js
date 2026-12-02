@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------ */
-/* Word count (bottom of the left panel) and statistics                */
+/* Page count (bottom of the left panel) and statistics                */
 /* ------------------------------------------------------------------ */
 function docStats() {
   const doc = editor.state.doc;
@@ -27,10 +27,12 @@ function docStats() {
   return { words, chars, noSpace, lines, images, tables };
 }
 let statsTimer = 0;
-function statsSoon() { clearTimeout(statsTimer); statsTimer = setTimeout(() => { const st = docStats(); $('#wordCount').textContent = `${st.words.toLocaleString('hu-HU')} szó`; }, 300); }
+function statsSoon() { clearTimeout(statsTimer); statsTimer = setTimeout(showPageCount, 300); }
+/** The number of pages at the bottom of the left panel (the word count and the rest: a click on it). */
+function showPageCount() { const el = $('#wordCount'), t = `${pageCount.toLocaleString('hu-HU')} oldal`; if (el.textContent !== t) el.textContent = t; }
 $('#wordCount').addEventListener('click', e => {
   const st = docStats(), f = n => n.toLocaleString('hu-HU');
-  $('#statsBody').innerHTML = [['Szavak', st.words], ['Karakterek (szóközökkel)', st.chars], ['Karakterek (szóközök nélkül)', st.noSpace], ['Sorok', st.lines], ['Képek', st.images], ['Táblázatok', st.tables]]
+  $('#statsBody').innerHTML = [['Oldalak', pageCount], ['Szavak', st.words], ['Karakterek (szóközökkel)', st.chars], ['Karakterek (szóközök nélkül)', st.noSpace], ['Sorok', st.lines], ['Képek', st.images], ['Táblázatok', st.tables]]
     .map(([k, v]) => `<div class="srow"><span>${k}</span><b>${f(v)}</b></div>`).join('');
   showPop('popStats', e.currentTarget);
 });

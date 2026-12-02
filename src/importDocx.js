@@ -85,7 +85,10 @@ function om(el) {
     default: return el.tagName.endsWith('Pr') ? '' : all();
   }
 }
-const tidy = t => t.replace(/\u0001/g, '').replace(/(\d),(?=\d)/g, '$1{,}').replace(/\s{2,}/g, ' ').replace(/\{\s+/g, '{').replace(/\s+\}/g, '}').trim();
+/** A degree sign is written as ^{\circ}: when it already stands in a superscript, that superscript is enough
+ *  (60^{^{\circ}} -> 60^{\circ}). */
+export const oneDegree = t => t.replace(/\^\{\s*(?:\{\})?\^\{\\circ\}\s*\}/g, '^{\\circ}');
+const tidy = t => oneDegree(t).replace(/\u0001/g, '').replace(/(\d),(?=\d)/g, '$1{,}').replace(/\s{2,}/g, ' ').replace(/\{\s+/g, '{').replace(/\s+\}/g, '}').trim();
 /** A Word equation (an m:oMath / m:oMathPara element) -> TeX – for .docx files and for equations pasted from Word. */
 export function ommlToTeX(el) { return tidy(om(el)); }
 

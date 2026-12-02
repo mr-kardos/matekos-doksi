@@ -48,6 +48,38 @@ fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// The clipboard as RTF (empty when there is none). Word puts MathType equations on the clipboard only as embedded
+/// objects: their data is in the RTF version of the copied text, which the webview does not show to the page on the
+/// Mac (and not always on Windows). Pasting reads it from here and turns the equations into formulas.
+#[tauri::command]
+async fn clipboard_rtf() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(o) = std::process::Command::new("pbpaste").args(["-Prefer", "rtf"]).output() {
+            let s = String::from_utf8_lossy(&o.stdout).to_string();
+            if s.starts_with("{\\rtf") {
+                return s;
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(o) = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Format Text -TextFormatType Rtf -Raw"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let s = String::from_utf8_lossy(&o.stdout).to_string();
+            if s.starts_with("{\\rtf") {
+                return s;
+            }
+        }
+    }
+    String::new()
+}
+
 /// Save a document or template file – only a file the user chose (save / open dialog, double-click) may be written.
 #[tauri::command]
 fn save_text_file(app: tauri::AppHandle, path: String, text: String) -> Result<(), String> {
@@ -95,7 +127,7 @@ pub fn run() {
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_opener::init())
         .manage(OpenedFiles(Mutex::new(files.clone())))
-        .invoke_handler(tauri::generate_handler![take_opened_files, save_text_file, rename_document])
+        .invoke_handler(tauri::generate_handler![take_opened_files, save_text_file, rename_document, clipboard_rtf])
         .build(tauri::generate_context!())
         .expect("error while running Matekos Doksi");
 

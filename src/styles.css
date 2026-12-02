@@ -100,6 +100,8 @@ button,input,select,textarea{ font-family:inherit; }
 .ProseMirror li > p{ --sa:2pt; }
 .ProseMirror li:last-child > p:last-child{ --sa:var(--after,6pt); }
 .ProseMirror li li:last-child > p:last-child{ --sa:2pt; }
+/* a list split in two (numbering restarted, another symbol on some items…) still reads as one list: no end-of-list space */
+.ProseMirror :is(ul,ol):has(+ :is(ul,ol)) > li:last-child > p:last-child{ --sa:2pt; }
 /* list symbol: in the line itself (so it sits on the line's baseline – a fraction's line meets the number's middle),
    0 wide, its text running to the left of where the item's text starts */
 .lm{ display:inline-flex; justify-content:flex-start; width:0; vertical-align:baseline; transform:translateX(calc(-1 * var(--gap,0.8cm))); white-space:nowrap; user-select:none; pointer-events:none; text-indent:0; font-style:normal; font-weight:normal; text-decoration:none; }

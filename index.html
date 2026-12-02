@@ -73,6 +73,7 @@
       <button class="tb" data-pop="popFind" data-icon="search" title="Keresés és csere (Ctrl/⌘+F) – a szövegben, a képletekben, az élőfejben és az élőlábban"></button>
       <button class="tb" data-cmd="spell" data-state="spell" data-icon="spell" title="Helyesírás-ellenőrzés (magyar) be / ki"></button>
       <button class="tb" data-cmd="marks" data-state="marks" data-icon="eye" title="Lektor mód: rejtett formázás, behúzások (függő behúzás is), térközök és a sablontól való eltérések mutatása"></button>
+      <button class="tb mini" data-pop="popMarks" data-icon="chev" title="Lektor mód: mit mutasson"></button>
     </div>
     <div class="grp">
       <button class="tb" data-pop="popMore" data-icon="dots" title="További funkciók"></button>
@@ -127,7 +128,7 @@
 </header>
 
 <div class="main" id="main">
-  <nav id="pagesNav" aria-label="Oldalak"><div class="phead2 lhead"><button class="navtoggle" id="navToggle" title="Váltás az oldalak és a címsorok között"><span class="navico" data-icon="swap"></span><span id="navLabel">Oldalak</span></button><button class="tb" id="pagesX" data-icon="panelL" title="Bal oldali panel összecsukása"></button></div><div class="plist" id="plist"></div><div class="hlist" id="hlist" hidden></div><button class="wcount" id="wordCount" title="Statisztika">0 szó</button></nav>
+  <nav id="pagesNav" aria-label="Oldalak"><div class="phead2 lhead"><button class="navtoggle" id="navToggle" title="Váltás az oldalak és a címsorok között"><span class="navico" data-icon="swap"></span><span id="navLabel">Oldalak</span></button><button class="tb" id="pagesX" data-icon="panelL" title="Bal oldali panel összecsukása"></button></div><div class="plist" id="plist"></div><div class="hlist" id="hlist" hidden></div><button class="wcount" id="wordCount" title="Statisztika: szavak, karakterek, sorok…">1 oldal</button></nav>
   <div class="lsplit" id="lsplit" title="Húzd a panel szélességének állításához" role="separator" aria-orientation="vertical"></div>
   <main class="ws" id="ws">
     <div class="outer" id="outer">
@@ -325,6 +326,12 @@
   <div class="prow cbrow"><span class="cbl">Kép:</span><button class="btn" id="bulPicBtn">Tallózás…</button><span class="bulpicprev" id="bulPicPrev"></span><input type="number" id="bulPicSize" min="0.4" max="3" step="0.1" value="0.9" title="Méret (em)" aria-label="Méret (em)"><button class="btn" id="bulPicOk" disabled>OK</button></div>
   <div class="psep"></div>
   <button class="pitem" data-bul="none">Lista megszüntetése</button>
+</div>
+<div class="pop" id="popMarks" hidden>
+  <div class="ptitle">Lektor mód mutatja</div>
+  <label class="chk mkopt"><input type="checkbox" data-mk="text"><span>Szövegformázás<span class="phint">Szóközök, tabulátorok, sortörések, ¶, eltérő betű</span></span></label>
+  <label class="chk mkopt"><input type="checkbox" data-mk="para"><span>Bekezdésformázás<span class="phint">Behúzások, térközök, sorköz, rejtett cellaszegélyek</span></span></label>
+  <label class="chk mkopt"><input type="checkbox" data-mk="math"><span>Képletek kiemelése<span class="phint">Minden képlet színes háttérrel: ami nincs kiemelve, az nem képlet</span></span></label>
 </div>
 <div class="pop" id="popNum" hidden>
   <div class="ptitle">Számozás</div>

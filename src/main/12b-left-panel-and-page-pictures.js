@@ -159,10 +159,12 @@ function renderThumbs() {
   fitThumbs();
   if (spreadOn) spreadSoon();
 }
-/** Miniature size follows the panel width at once (only a CSS scale – no re-render while dragging). */
+/** Miniature size follows the panel width at once (only a scale on each page picture – no re-render while dragging;
+ *  a scale in a CSS variable on the list made the browser restyle everything inside every miniature). */
 function fitThumbs() {
   const f = plist.querySelector('.frame'); if (!f) return;
-  plist.style.setProperty('--tk', f.clientWidth / (+plist.style.getPropertyValue('--pw') || 794));
+  const k = f.clientWidth / (+plist.style.getPropertyValue('--pw') || 794);
+  for (const tp of plist.querySelectorAll('.thumb .tpage')) if (tp._k !== k) { tp._k = k; tp.style.transform = `scale(${k})`; }
 }
 new ResizeObserver(fitThumbs).observe(plist);
 plist.addEventListener('click', e => {

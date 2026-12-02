@@ -46,7 +46,7 @@ function ctxItems(e) {
       editor.view.focus();
       try {
         const items2 = await navigator.clipboard.read();
-        for (const it of items2) if (it.types.includes('text/html')) { const h = await (await it.getType('text/html')).text(); editor.view.pasteHTML(h); return; }
+        for (const it of items2) if (it.types.includes('text/html')) { const h = await (await it.getType('text/html')).text(); if (hasMathType(h) && !/data-pm-slice/.test(h)) pasteMathType(editor.view, h, ''); else editor.view.pasteHTML(h); return; }
         const tx = await navigator.clipboard.readText(); editor.view.pasteText(tx);
       } catch (err) { try { editor.view.pasteText(await navigator.clipboard.readText()); } catch (e2) { toast('A beillesztéshez használd a Ctrl/⌘+V-t.'); } }
     }, 'Ctrl/⌘+V');

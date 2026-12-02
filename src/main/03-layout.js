@@ -3,6 +3,7 @@
 /* ------------------------------------------------------------------ */
 function applyLayout(n) {
   pageCount = n;
+  showPageCount();
   const g = geometry(tpl), dom = editor.view.dom;
   dom.style.left = g.maxL + 'px';
   dom.style.top = g.mt + 'px';
@@ -38,7 +39,8 @@ function applyLayout(n) {
   statsSoon();
 }
 /* ---- freely placed pictures / tables: their place on the page, and the text kept clear of them ---- */
-let pinRaf = 0, pinPrev = '', pinRounds = 0, pinInputs = '', docVersion = 0, pinLast = [], pinTurns = 0, pinBurstAt = 0, pinSettleT = 0;
+let pinRaf = 0, pinPrev = '', pinRounds = 0, pinInputs = '', docVersion = 0, pinLast = [], pinTurns = 0, pinBurstAt = 0, pinSettleT = 0, pinSeen = [];
+const PIN_ROUNDS = 6;               // rounds per change: the floats and the lines they push aside settle in 2–3, rarely more
 /** The text line at height y (screen coordinates): {pos, top} – the line start in the document. Pinned
  *  elements, tables and the spacers are left out; works also for parts of the document that are not on screen. */
 /** The paragraphs and headings of the text (not in tables or free objects) with their boxes, measured once. */
@@ -120,14 +122,14 @@ function updatePins() {
   // the floats are worked out again only when the text or a pinned element changed (at most twice per change) –
   // their own effect on the layout must not start a new round
   const inputs = editor.state.doc.toJSON ? (editor.state.doc.content.size + ':' + els.map(e => [e.dataset.pg, e.dataset.px, e.dataset.py, Math.round(e.getBoundingClientRect().top), Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height), e.dataset.capT || 0, e.dataset.capB || 0].join(',')).join('|') + ':' + docVersion + ':' + pageCount + ':' + Math.round(dom.scrollHeight / 4)) : '';   // also when the layout changed (fonts, formulas drawn later)
-  if (inputs === pinInputs && pinRounds >= 3) return;                // at most three rounds per change: their own effect on the layout must not start new rounds
+  if (inputs === pinInputs && pinRounds >= PIN_ROUNDS) return;        // a few rounds per change: their own effect on the layout must not start new rounds for ever
   // the page breaks and the floats shape each other and can keep changing each other: after a few quick turns the
   // present state stays, and one more round comes when things are quiet (so the final state is always worked out)
   const nowT = performance.now();
   if (nowT - pinBurstAt > 600) pinTurns = 0;
   pinBurstAt = nowT;
   if (pinTurns >= 4) { clearTimeout(pinSettleT); pinSettleT = setTimeout(() => { pinTurns = 0; pinBurstAt = 0; pinInputs = ''; pinsSoon(); }, 700); return; }
-  if (inputs !== pinInputs) { pinInputs = inputs; pinRounds = 0; pinLast = []; }
+  if (inputs !== pinInputs) { pinInputs = inputs; pinRounds = 0; pinLast = []; pinSeen = []; }
   pinRounds++;
   // 2. invisible floats in the text beside them (text on the side with more room) – measured on the text without the
   //    present floats (they would move the very lines they are anchored to). Objects lying on each other count as
@@ -211,13 +213,25 @@ function updatePins() {
     specs.push(...mine); pinLast[ei] = mine; 
   }
   for (const o of old) o.style.display = '';
-  const sig = JSON.stringify(specs);
+  let sig = JSON.stringify(specs);
   if (sig === pinPrev) return;
+  // stopped too early, the floats stayed as worked out for an earlier state of the lines: one too short (the last
+  // line of a paragraph slipped under the picture), one too long further down (an empty band, then lines pushed
+  // aside beside nothing). Now the rounds go on until nothing changes; should two states keep turning into each
+  // other, the one that keeps more room beside the objects stays (text under a picture is the worse mistake).
+  const area = l => l.reduce((t, x) => t + x.w * x.h, 0);
+  const seen = pinSeen.find(x => x.sig === sig);
+  if (seen) {
+    const best = pinSeen.slice(pinSeen.indexOf(seen)).reduce((m, x) => x.area > m.area ? x : m, seen);
+    pinRounds = PIN_ROUNDS;
+    if (best.sig === pinPrev) return;
+    sig = best.sig; specs.length = 0; specs.push(...best.specs);
+  } else pinSeen.push({ sig, specs: specs.slice(), area: area(specs) });
   pinPrev = sig;
   setPinSpacers(editor.view, specs);
   // settle right away, before anything is painted: the next rounds run now (the layout is up to date after the
   // dispatch), so the text does not visibly jump through the intermediate states
-  if (!pinNested) { pinNested = true; try { for (let k = 0; k < 2; k++) { const before = pinPrev; updatePins(); if (pinPrev === before) break; } } finally { pinNested = false; } pinTurns++; relayout(0); }
+  if (!pinNested) { pinNested = true; try { for (let k = 0; k < PIN_ROUNDS - 1; k++) { const before = pinPrev; updatePins(); if (pinPrev === before) break; } } finally { pinNested = false; } pinTurns++; relayout(0); }
 }
 let pinNested = false;
 setPinTop((pg, py) => pg * geometry(tpl).P + py);
@@ -235,9 +249,11 @@ setStyleTabs(b => { const k = /^H[123]$/.test(b.tagName) ? b.tagName.toLowerCase
 editor.view.dom.addEventListener('kv-pin', pinsSoon);
 /* formatting marks (eye button) */
 let showMarks = load('matekosdoksi.marks') === '1', marksRaf = 0;
+// what the eye mode shows (the menu next to the eye button): text formatting, paragraph formatting, formulas highlighted
+const marksOpts = (() => { try { return { text: true, para: true, math: false, ...JSON.parse(load('matekosdoksi.marksOpts') || '{}') }; } catch (e) { return { text: true, para: true, math: false }; } })();
 function marksSoon() {
   if (marksRaf) return;
-  marksRaf = requestAnimationFrame(() => { marksRaf = 0; const l = $('#marksLayer'); if (!showMarks) { l.innerHTML = ''; return; } drawMarks(l, editor.view.dom, stack, scale, tpl.styles, (css => { const f = familyFromCSS(css); return f ? familyLabel(f).replace(/ \(.*\)$/, '') : css.split(',')[0].replace(/['"]/g, ''); }), tpl.preset === 'ures'); });
+  marksRaf = requestAnimationFrame(() => { marksRaf = 0; const l = $('#marksLayer'); if (!showMarks) { l.innerHTML = ''; return; } drawMarks(l, editor.view.dom, stack, scale, tpl.styles, (css => { const f = familyFromCSS(css); return f ? familyLabel(f).replace(/ \(.*\)$/, '') : css.split(',')[0].replace(/['"]/g, ''); }), tpl.preset === 'ures', marksOpts); });
 }
 function applyZoom() {
   const g = geometry(tpl);
@@ -325,7 +341,10 @@ function styleCSS() {
   }
   const lon = tpl.lists.contextual ? ':not([data-ctx="0"])' : '[data-ctx="1"]';
   // the end of a list: the space after it is the normal text's (or what is set on that last item itself)
-  css += `.docbody li > p${lon}:not([data-sb]):not([data-sa]){--sb:0pt !important;--sa:0pt !important}\n.docbody > :is(ul,ol) > li:last-child > p:last-child:not([data-sa]){--sa:${+st.p.spaceAfter || 0}pt !important}\n`;
+  // space before and after are set on each item on its own: one set value never brings back the other side's default
+  css += `.docbody li > p${lon}:not([data-sb]){--sb:0pt !important}\n.docbody li > p${lon}:not([data-sa]){--sa:0pt !important}\n`;
+  // a list split in two (numbering restarted, another symbol on some items…) is still one list: no end-of-list space inside it
+  css += `.docbody > :is(ul,ol):not(:has(+ :is(ul,ol))) > li:last-child > p:last-child:not([data-sa]){--sa:${+st.p.spaceAfter || 0}pt !important}\n`;
   return css;
 }
 /** Redraw formulas whose look (font, bold – from marks or the paragraph style) changed; all of them when forced. */

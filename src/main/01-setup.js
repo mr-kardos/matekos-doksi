@@ -33,7 +33,7 @@ import { importDocx } from './importDocx.js';
 import { SAMPLE_HTML } from './sample.js';
 import { svg } from './icons.js';
 import { checkForUpdate, openLink } from './updates.js';
-import { cleanPastedHTML, joinPastedTeX } from './paste.js';
+import { cleanPastedHTML, joinPastedTeX, hasMathType, rtfEquations } from './paste.js';
 import APP_ICON from '../public/app-icon.png?inline';
 import MATEKOS_BULLET from './matekos-vegtelen.png?inline';
 import { openMathEditor, isMathEditorOpen, applyMathEditor } from './mathEditor.js';

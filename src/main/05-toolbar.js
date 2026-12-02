@@ -209,6 +209,15 @@ for (const id of ['#tocIndent', '#tocBold', '#tocLeader']) $(id).addEventListene
   docToc = { indent: $('#tocIndent').checked, bold: $('#tocBold').checked, leader: $('#tocLeader').value };
   markDirty(); saveSoon(); restyleTOC();
 });
+/* eye mode: what it shows (ticking an option switches the eye mode on, so the choice is seen at once) */
+$('#popMarks').onopen = () => { for (const c of $$('#popMarks [data-mk]')) c.checked = !!marksOpts[c.dataset.mk]; };
+$('#popMarks').addEventListener('change', e => {
+  const k = e.target.dataset.mk; if (!k) return;
+  marksOpts[k] = e.target.checked;
+  lsSet('matekosdoksi.marksOpts', JSON.stringify(marksOpts));
+  if (e.target.checked && !showMarks) { showMarks = true; lsSet('matekosdoksi.marks', '1'); updateToolbar(); }
+  marksSoon();
+});
 
 /* the second row (picture / table) floats over the top of the pages: while it is shown, the document can be scrolled a
    little further up, so the very top of the first page can be seen too – without moving the pages when it appears */

@@ -32,3 +32,20 @@ function pickImage(maxSide, cb) {
   inp.click();
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Pasting MathType formulas (Word)                                    */
+/* ------------------------------------------------------------------ */
+/** Word keeps a MathType equation on the clipboard only as an embedded object; its data is in the RTF version of the
+ *  copied text (the webview shows it to the page on Windows, never on the Mac – there the app reads it itself). The
+ *  formulas are put in place of the objects and the text is pasted as usual. */
+async function pasteMathType(view, html, rtf) {
+  if (!rtf && isTauri()) { try { const { invoke } = await import('@tauri-apps/api/core'); rtf = await invoke('clipboard_rtf'); } catch (e) { rtf = ''; } }
+  let tex = [];
+  try { tex = rtfEquations(rtf || ''); } catch (e) { tex = []; }
+  let clean;
+  try { clean = cleanPastedHTML(html, { mathType: tex }); } catch (e) { clean = html; }
+  view.pasteHTML(clean);
+  const want = (html.match(/o:OLEObject[^>]*ProgID="?(Equation\.|MathType)/gi) || []).length, got = tex.filter(Boolean).length;
+  if (got < want) toast(got ? `${want - got} MathType-képletet nem sikerült beolvasni – a helyükön egy bekeretezett kérdőjel áll.` : 'A MathType-képleteket nem sikerült beolvasni – a helyükön egy bekeretezett kérdőjel áll.');
+}

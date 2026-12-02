@@ -2,7 +2,9 @@
 // Kept: paragraphs, headings (they take the document's own Főcím / Cím / Alcím styles), lists with their levels,
 // tables, bold, italic, underline, super- and subscript, links. Dropped: fonts, sizes, colours, spacing, pictures
 // (a copied picture file is pasted separately). Text copied inside the app is kept exactly as it is.
-import { ommlToTeX, uniToTeX } from './importDocx.js';
+// Formulas: Word equations, MathType objects (read from the RTF Word puts on the clipboard too), MathML of web pages.
+import { ommlToTeX, uniToTeX, oneDegree } from './importDocx.js';
+import { oleToTeX } from './mtef.js';
 
 const escH = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escA = t => escH(t).replace(/"/g, '&quot;');
@@ -21,13 +23,92 @@ export function wordEquationToTeX(frag) {
   if (d.getElementsByTagName('parsererror').length) return '';
   return [...d.documentElement.children].filter(c => /^m:oMath(Para)?$/.test(c.tagName)).map(ommlToTeX).filter(Boolean).join(' \\quad ');
 }
-function wordEquations(html) {
-  return html
-    .replace(/<!--\[if gte msEquation \d+\]>([\s\S]*?)<!\[endif\]-->/gi, (t, frag) => {
-      let tex = ''; try { tex = wordEquationToTeX(frag); } catch (e) { tex = ''; }
-      return tex ? mathSpan(tex, /<m:oMathPara/i.test(frag)) : '';
-    })
-    .replace(/<!\[if !msEquation\]>[\s\S]*?<!\[endif\]>/gi, '');                // the picture of the same equation
+/* Word's conditional comments, worked on in the parsed page (not in the text): WebKit (the Mac) gives the page the
+   copied HTML written anew, where Word's "<![if !msEquation]>" became "<!--[if !msEquation]-->" – the picture / text
+   Word keeps of every equation for other programs then stayed in, and each formula arrived twice. */
+const MT_PROG = /ProgID="?(Equation\.[\w.]+|MathType[\w.]*)/i;
+/** Does the copied HTML hold MathType / Equation Editor objects (their data is only in the clipboard's RTF)? */
+export const hasMathType = html => /o:OLEObject[^>]*ProgID="?(Equation\.|MathType)/i.test(String(html || ''));
+const mathEl = (d, tex, display) => { const s = d.createElement('span'); s.setAttribute('data-tex', tex); s.setAttribute('data-display', display ? '1' : '0'); return s; };
+function wordComments(d, mathType) {
+  const tw = d.createTreeWalker(d, 128 /* comments */), list = [];
+  while (tw.nextNode()) list.push(tw.currentNode);
+  const dt = c => c.data.trim();
+  /** "[if !…]" right after list[i]: the index of its "[endif]" (a comment, or what WebKit made of Word's "<![endif]>") */
+  const fallbackEnd = (i, re) => {
+    const next = list[i + 1];
+    if (!next || !next.parentNode || !re.test(dt(next))) return -1;
+    return list.findIndex((x, j) => j > i + 1 && /^\[endif\]/i.test(dt(x)));
+  };
+  let mt = 0;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i], t = dt(c);
+    if (!c.parentNode) continue;
+    let end = -1, put = null, extra = null;
+    if (/^\[if gte msEquation/i.test(t)) {                        // a Word equation (OMML): the formula itself
+      let tex = ''; try { tex = wordEquationToTeX(t.replace(/^\[if[^\]]*\]>/i, '').replace(/<!\[endif\]$/i, '')); } catch (e) { tex = ''; }
+      if (tex) put = mathEl(d, tex, /<m:oMathPara/i.test(t));
+      end = fallbackEnd(i, /^\[if !msEquation\]/i);
+    } else if (/^\[if gte vml/i.test(t)) {                         // an embedded object: a MathType / Equation Editor one?
+      end = fallbackEnd(i, /^\[if !vml\]/i);
+      // Word writes the object's kind after its picture: <!--[if gte mso 9]><xml><o:OLEObject ProgID=…>
+      const after = list[(end > 0 ? end : i) + 1];
+      const own = MT_PROG.test(t), next = !own && after && /^\[if gte mso/i.test(dt(after)) && MT_PROG.test(dt(after));
+      if (!own && !next) continue;
+      if (next) extra = after;
+      const tex = mathType ? mathType[mt] : null; mt++;
+      put = mathEl(d, tex || '\\boxed{?}', false);
+    } else continue;
+    if (put) c.parentNode.insertBefore(put, c);
+    // its picture for other programs goes (WebKit left it in: every formula arrived twice)
+    if (end > 0 && list[end].parentNode) {
+      const r = d.createRange(); r.setStartBefore(list[i + 1]); r.setEndAfter(list[end]); r.deleteContents();
+      i = end;
+    }
+    if (extra) { extra.remove(); i = Math.max(i, list.indexOf(extra)); }
+    c.remove();
+  }
+}
+
+/* ---------- MathType objects: their data in the RTF of the clipboard ---------- */
+/** RTF (Word's clipboard) -> the TeX of each MathType / Equation Editor object in it, in order (null: unreadable). */
+export function rtfEquations(rtf) {
+  const out = [];
+  if (!rtf || typeof rtf !== 'string') return out;
+  let at = 0;
+  for (;;) {
+    const k = rtf.indexOf('{\\object', at); if (k < 0) break;
+    // the whole group of the object (escaped braces do not count)
+    let depth = 0, e = k;
+    for (; e < rtf.length; e++) { const ch = rtf[e]; if (ch === '\\') { e++; continue; } if (ch === '{') depth++; else if (ch === '}' && --depth === 0) break; }
+    const grp = rtf.slice(k, e + 1); at = e + 1;
+    const cls = /\{\\\*\\objclass\s+([^}]*)\}/.exec(grp);
+    if (!cls || !/^(Equation\.|MathType)/i.test(cls[1].trim())) continue;
+    const hex = /\{\\\*\\objdata\s*([0-9a-fA-F\s]+)\}/.exec(grp);
+    let tex = null;
+    try { if (hex) tex = oleToTeX(ole1Native(hexBytes(hex[1]))); } catch (err) { tex = null; }
+    out.push(tex ? tex.replace(/\u0001/g, '').replace(/\s{2,}/g, ' ').trim() || null : null);
+  }
+  return out;
+}
+function hexBytes(h) {
+  h = h.replace(/[^0-9a-fA-F]/g, '');
+  const u = new Uint8Array(h.length >> 1);
+  for (let i = 0; i < u.length; i++) u[i] = parseInt(h.substr(i * 2, 2), 16);
+  return u;
+}
+/** An OLE 1.0 object (RTF \objdata): header, class / topic / item names, then the object's own data – for an
+ *  equation the OLE compound file with its "Equation Native" stream. */
+function ole1Native(u) {
+  const dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
+  try {
+    let p = 8;
+    for (let k = 0; k < 3; k++) p += 4 + dv.getUint32(p, true);      // class name, topic name, item name
+    const n = dv.getUint32(p, true); p += 4;
+    if (n > 0 && p + n <= u.length && u[p] === 0xd0 && u[p + 1] === 0xcf) return u.subarray(p, p + n);
+  } catch (e) { /* not this layout: look for the compound file itself */ }
+  for (let i = 0; i + 8 <= u.length; i++) if (u[i] === 0xd0 && u[i + 1] === 0xcf && u[i + 2] === 0x11 && u[i + 3] === 0xe0 && u[i + 4] === 0xa1 && u[i + 5] === 0xb1) return u.subarray(i);
+  throw new Error('nincs OLE-adat');
 }
 const MML_FN = /^(sin|cos|tan|tg|cot|ctg|log|ln|lg|exp|lim|max|min|sup|inf|det|arcsin|arccos|arctan|sinh|cosh|tanh|gcd|deg|dim|ker|arg)$/;
 const MML_ACC = { '¯': '\\overline', '‾': '\\overline', '→': '\\vec', '^': '\\hat', 'ˆ': '\\hat', '~': '\\tilde', '˜': '\\tilde', '˙': '\\dot', '¨': '\\ddot', '⏞': '\\overbrace' };
@@ -61,7 +142,7 @@ export function mathmlToTeX(el) {
       default: return all();
     }
   };
-  return m(el).replace(/\s{2,}/g, ' ').trim();
+  return oneDegree(m(el).replace(/\s{2,}/g, ' ').trim());
 }
 
 /** Plain text: a TeX environment or a $$…$$ / \[…\] spread over several lines stays together (one formula). */
@@ -72,6 +153,7 @@ export function joinPastedTeX(text) {
     .replace(/\$\$[\s\S]+?\$\$/g, s => /\n\s*\n/.test(s) ? s : one(s))                 // never across an empty line
     .replace(/\\\[[\s\S]+?\\\]/g, s => /\n\s*\n/.test(s) ? s : one(s));
 }
+const MATH_WRAP = /^MJX-CONTAINER\b|\b(katex|MathJax|MathJax_Display|mwe-math-element)\b/i;
 const BLOCK = /^(P|DIV|H[1-6]|LI|BLOCKQUOTE|PRE|SECTION|ARTICLE|HEADER|FOOTER|DT|DD|TR|TD|TH)$/;
 const SKIP = /^(SCRIPT|STYLE|HEAD|TITLE|META|LINK|NOSCRIPT|IMG|PICTURE|SVG|OBJECT|IFRAME|COLGROUP|COL)$/i;
 
@@ -104,9 +186,12 @@ function wordLists(body) {
   }
 }
 
-export function cleanPastedHTML(html) {
+/** opts.mathType: the TeX of the MathType objects of the copied text, in order (see rtfEquations) – without it they
+ *  arrive as a marked formula (a boxed question mark) instead of disappearing. */
+export function cleanPastedHTML(html, opts = {}) {
   if (/data-pm-slice/.test(html)) return html;                // copied inside the app: keep it as it is
-  const d = new DOMParser().parseFromString(wordEquations(html), 'text/html');
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  wordComments(d, opts.mathType);
   wordLists(d.body);
   /** Blocks of `n` go to `out` (HTML strings); `buf.s` is the paragraph being collected, `buf.tag` its tag (p / h1–h3). */
   const run = (n, st, out, buf) => {
@@ -122,6 +207,13 @@ export function cleanPastedHTML(html) {
       if (c.nodeType !== 1) continue;
       // formulas: Word's equations (made into formula spans above), MathML of web pages
       if (c.hasAttribute('data-tex')) { const t = c.getAttribute('data-tex'); if (t.trim()) buf.s += mathSpan(t, c.getAttribute('data-display') === '1'); continue; }
+      // a formula of a web page drawn by MathJax / KaTeX / Wikipedia: its MathML once, not the drawn copy beside it too
+      if (MATH_WRAP.test(c.tagName + ' ' + (c.getAttribute('class') || '')) && c.querySelector('math')) {
+        const mm = c.querySelector('math'); let t = ''; try { t = mathmlToTeX(mm); } catch (e) { t = ''; }
+        if (t) { buf.s += mathSpan(t, mm.getAttribute('display') === 'block'); continue; }
+      }
+      // what may still be left of an equation's copy for other programs: Cambria Math text right after the formula
+      if (/cambria math/i.test(c.getAttribute('style') || '') && /data-wrap="1"><\/span>\s*$/.test(buf.s)) continue;
       if (c.localName === 'math') { let t = ''; try { t = mathmlToTeX(c); } catch (e) { t = ''; } if (t) buf.s += mathSpan(t, c.getAttribute('display') === 'block'); else buf.s += escH(c.textContent); continue; }
       if (SKIP.test(c.tagName)) continue;
       if (c.tagName === 'BR') { flush(); continue; }
