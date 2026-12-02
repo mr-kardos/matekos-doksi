@@ -236,7 +236,7 @@ export async function importDocx(buf) {
   const docX = await readXML(zip, 'word/document.xml');
   if (!docX) throw new Error('Ez nem Word-dokumentum (.docx).');
   const rels = await relsOf(zip, 'word/_rels/document.xml.rels');
-  const { st: styles, def } = readStyles(await readXML(zip, 'word/styles.xml'));
+  const { st: styles } = readStyles(await readXML(zip, 'word/styles.xml'));
   const numbering = readNumbering(await readXML(zip, 'word/numbering.xml'));
   const report = { paragraphs: 0, mathtype: 0, mathtypeFailed: 0, omml: 0, objects: 0, tables: 0, columns: 0, images: 0,
     imagesPlaced: 0, imagesFormat: 0, shapes: 0, symbolsUnknown: 0, skipped: new Set() };

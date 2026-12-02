@@ -19,9 +19,12 @@ after(async () => { await browser?.close(); await new Promise(r => server?.httpS
 const noErrors = what => assert.deepEqual(errors.splice(0), [], `errors after: ${what}`);
 const click = sel => page.evaluate(s => document.querySelector(s).click(), sel);
 const visible = sel => page.evaluate(s => { const e = document.querySelector(s); return !!e && !e.hidden && e.getClientRects().length > 0; }, sel);
+/** Wait until a condition holds in the page (instead of a fixed time: the app may be slower on a busy computer). */
+const until = (fn, arg, timeout = 5000) => page.waitForFunction(fn, arg, { timeout }).then(() => true, () => false);
+const shown = sel => until(s => { const e = document.querySelector(s); return !!e && !e.hidden && e.getClientRects().length > 0; }, sel);
 
 test('starts without errors and opens the sample document', async () => {
-  await page.goto(url, { waitUntil: 'load' }); await page.waitForTimeout(1500);
+  await page.goto(url, { waitUntil: 'load' }); await until(() => !!window.mdoksi); await page.waitForTimeout(500);
   noErrors('start');
   assert.ok(await visible('#homeNew'), 'home screen');
   await page.click('#homeResume'); await page.waitForTimeout(2500);
@@ -39,11 +42,12 @@ test('every ribbon command and popup works', async () => {
     await page.keyboard.press('Escape');
     noErrors('command ' + c);
   }
+  assert.ok(await until(() => document.querySelector('#mathDlg').hidden), 'the formula editor closed with Esc');
   const pops = await page.evaluate(() => [...new Set([...document.querySelectorAll('.ribbon [data-pop], .bar1 [data-pop]')].map(b => b.dataset.pop))]);
   for (const id of pops) {
     await page.mouse.click(700, 420);
-    await page.evaluate(id => document.querySelector(`[data-pop="${id}"]`).click(), id); await page.waitForTimeout(150);
-    assert.ok(await visible('#' + id), 'popup ' + id);
+    await page.evaluate(id => document.querySelector(`[data-pop="${id}"]`).click(), id);
+    assert.ok(await shown('#' + id), 'popup ' + id);
     await page.keyboard.press('Escape'); await page.evaluate(() => document.body.click());
     noErrors('popup ' + id);
   }
@@ -53,8 +57,26 @@ test('menus and the template panel', async () => {
   await click('#bFile'); await page.waitForTimeout(150);
   assert.ok(await page.evaluate(() => document.querySelectorAll('#popFile .cico svg').length >= 5), 'File menu icons');
   await page.keyboard.press('Escape'); await page.evaluate(() => document.body.click());
-  await page.mouse.click(700, 600, { button: 'right' }); await page.waitForTimeout(200);
-  assert.ok(await visible('#ctxMenu'), 'right-click menu');
+  // on a line of text of the document (not on a fixed place of the screen, which may be a gap between pages)
+  // (a character of plain text – not a picture or a formula next to it). Scrolled there first and given time: a
+  // scroll closes an open menu, and its event comes a moment later
+  await page.evaluate(() => { const p = [...window.mdoksi.editor.view.dom.querySelectorAll('p')].find(x => !x.querySelector('.imgw') && x.textContent.trim().length > 20); p.scrollIntoView({ block: 'center' }); });
+  await page.waitForTimeout(400);
+  const at = await page.evaluate(() => {
+    const D = window.mdoksi.editor.view.dom, rg = document.createRange();
+    for (const p of D.querySelectorAll('p')) {
+      if (p.querySelector('.imgw') || p.textContent.trim().length <= 20) continue;
+      const tw = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      for (let t = tw.nextNode(); t; t = tw.nextNode()) for (let i = 0; i < t.data.length; i++) {
+        if (!/\p{L}/u.test(t.data[i])) continue;
+        rg.setStart(t, i); rg.setEnd(t, i + 1); const r = rg.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        if (r.width && document.elementFromPoint(x, y)?.closest('p') === p && !document.elementFromPoint(x, y).closest('.spell-err,.math,.imgw')) return { x, y };
+      }
+    }
+    return null;
+  });
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  assert.ok(await shown('#ctxMenu'), 'right-click menu');
   assert.ok(await page.evaluate(() => document.querySelectorAll('#ctxMenu .cico svg').length > 3), 'right-click menu icons');
   await page.keyboard.press('Escape'); await page.evaluate(() => document.body.click());
   assert.ok(await page.evaluate(() => !!document.querySelector('[data-style="cap"]')), 'caption style card');
@@ -71,7 +93,8 @@ test('non-breaking space, link, find in the header', async () => {
   await page.fill('#linkIn', 'example.com'); await page.press('#linkIn', 'Enter');
   assert.equal(await page.evaluate(() => window.mdoksi.editor.view.dom.querySelector('a[href]')?.getAttribute('href')), 'https://example.com');
   // a word in the header
-  await page.evaluate(() => window.mdoksi.editHF('header', 'odd')); await page.waitForTimeout(300);
+  await page.evaluate(() => window.mdoksi.editHF('header', 'odd'));
+  assert.ok(await until(() => !!(document.activeElement && document.activeElement.closest('.hf'))), 'the header has the focus');
   await page.keyboard.type(' Fejlecproba'); await page.evaluate(() => window.mdoksi.closeHF()); await page.waitForTimeout(300);
   await page.evaluate(() => document.querySelector('[data-pop="popFind"]').click());
   await page.fill('#findIn', 'Fejlecproba');
@@ -112,12 +135,12 @@ test('alignment menu, "more" menu, table of contents, panel switch', async () =>
 test('two pages side by side at a small zoom; a click goes back to editing there', async () => {
   await page.evaluate(() => { const ed = window.mdoksi.editor; const j = ed.getJSON(); ed.commands.setContent({ type: 'doc', content: [...j.content, ...j.content, ...j.content] }); });
   await page.waitForTimeout(2500);
-  await page.evaluate(() => window.mdoksi.setZoomAt(40)); await page.waitForTimeout(1500);
-  assert.ok(await page.evaluate(() => document.querySelector('#ws').classList.contains('spreadmode')), 'two-page view');
+  await page.evaluate(() => window.mdoksi.setZoomAt(40));
+  assert.ok(await until(() => document.querySelector('#ws').classList.contains('spreadmode') && document.querySelectorAll('#spread .spage[data-i]').length === window.mdoksi.pages), 'two-page view');
   assert.equal(await page.evaluate(() => document.querySelectorAll('#spread .spage[data-i]').length), await page.evaluate(() => window.mdoksi.pages));
   const box = await (await page.$('#spread .spage[data-i="1"]')).boundingBox();
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 3); await page.waitForTimeout(800);
-  assert.ok(!(await page.evaluate(() => document.querySelector('#ws').classList.contains('spreadmode'))), 'one page in a row again');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 3);
+  assert.ok(await until(() => !document.querySelector('#ws').classList.contains('spreadmode')), 'one page in a row again');
   noErrors('two-page view');
 });
 

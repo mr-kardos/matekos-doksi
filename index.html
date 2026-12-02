@@ -38,8 +38,8 @@
       <button class="tb" data-cmd="italic" data-state="italic" title="Dőlt (Ctrl/⌘+I)"><i class="ital">I</i></button>
       <button class="tb" data-cmd="underline" data-state="underline" title="Aláhúzott (Ctrl/⌘+U)"><u>U</u></button>
       <button class="tb" data-cmd="strike" data-state="strike" title="Áthúzott"><s>S</s></button>
-      <button class="tb" data-cmd="superscript" data-state="superscript" title="Felső index">x²</button>
-      <button class="tb" data-cmd="subscript" data-state="subscript" title="Alsó index">x₂</button>
+      <button class="tb" data-cmd="superscript" data-state="superscript" title="Felső index (Ctrl+H – Macen ⌘+Shift+H)">x²</button>
+      <button class="tb" data-cmd="subscript" data-state="subscript" title="Alsó index (Ctrl/⌘+L)">x₂</button>
       <button class="tb" data-cmd="upper" data-state="upper" title="Csupa nagybetű / ahogy begépelted (a betűk nem változnak, csak a megjelenésük)"><span class="aa">Aa</span></button>
       <button class="tb" data-pop="popSpacing" data-icon="spacing" title="Betűköz"></button>
       <button class="tb cbtn" data-pop="popColor" data-icon="colorA" title="Betűszín"><i class="cbar" id="colorBar"></i></button>
@@ -155,7 +155,7 @@
         </div>
         <div class="cmtnew">
           <label class="cmtwho"><span class="cav" id="cmtAvatar"></span><input type="text" id="cmtAuthor" maxlength="40" autocomplete="off" spellcheck="false" placeholder="A neved (ez kerül a megjegyzéseidre)" aria-label="A neved"></label>
-          <textarea id="cmtText" rows="3" placeholder="Jelölj ki szöveget, egy képet vagy táblázatcellát, írd ide a megjegyzést…"></textarea>
+          <textarea id="cmtText" rows="3" aria-label="Új megjegyzés szövege" placeholder="Jelölj ki szöveget, egy képet vagy táblázatcellát, írd ide a megjegyzést…"></textarea>
           <button class="btn primary" id="cmtAdd">Megjegyzés hozzáadása</button>
         </div>
       </div>
@@ -261,6 +261,7 @@
   <button class="pitem mitem" id="fImport"><span class="cico" data-icon="fileImport"></span><span class="clbl">Word-dokumentum importálása (.docx)…</span></button>
   <button class="pitem mitem" id="fImportMd"><span class="cico" data-icon="fileImport"></span><span class="clbl">Markdown importálása (.md)…</span></button>
   <div class="psep"></div>
+  <button class="pitem mitem" id="fHelp"><span class="cico" data-icon="help"></span><span class="clbl">Súgó és billentyűparancsok</span><span class="phint">F1</span></button>
   <button class="pitem mitem" id="fTheme"></button>
   <button class="pitem mitem" id="fHome"><span class="cico" data-icon="home"></span><span class="clbl">Kezdőképernyő</span></button>
 </div>
@@ -285,11 +286,11 @@
 </div>
 <div class="pop" id="popSpell" hidden><div class="ptitle">Helyesírás: <span id="spellWord"></span></div><div id="spellList"></div><div class="psep"></div><button class="pitem" id="spellAdd">Hozzáadás a szótárhoz</button><button class="pitem" id="spellIgnore">Kihagyás ebben a dokumentumban</button></div>
 <div class="pop" id="popStats" hidden><div class="ptitle">Statisztika</div><div id="statsBody"></div></div>
-<div class="pop ctxmenu" id="ctxMenu" hidden></div>
+<div class="pop ctxmenu" id="ctxMenu" role="menu" aria-label="Helyi menü" hidden></div>
 <div class="pop" id="popFind" hidden>
   <div class="ptitle">Keresés és csere</div>
-  <div class="frow"><input id="findIn" type="text" placeholder="Keresett szöveg" spellcheck="false"></div>
-  <div class="frow"><input id="replIn" type="text" placeholder="Csere erre" spellcheck="false"></div>
+  <div class="frow"><input id="findIn" type="text" aria-label="Keresett szöveg" placeholder="Keresett szöveg" spellcheck="false"></div>
+  <div class="frow"><input id="replIn" type="text" aria-label="Csere erre" placeholder="Csere erre" spellcheck="false"></div>
   <label class="chk"><input type="checkbox" id="findCase"> Kis- és nagybetű számít</label>
   <div class="frow fbtns"><button class="btn" id="findNext">Következő</button><button class="btn" id="findRepl">Csere</button><button class="btn primary" id="findAll">Mindet</button></div>
   <div class="phint" id="findInfo"></div>
@@ -398,6 +399,7 @@
     <div class="home-list" id="homeRecent" hidden></div>
   </div>
 </div>
+<div class="cfm helpbox" id="helpBox" hidden role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="cfm-card help-card"><div class="help-head"><h2 id="helpTitle">Súgó és billentyűparancsok</h2><button class="md-x" id="helpClose" aria-label="Bezárás">×</button></div><div class="help-body" id="helpBody"></div></div></div>
 <div class="cfm" id="cfm" hidden role="alertdialog" aria-modal="true" aria-labelledby="cfmMsg">
   <div class="cfm-card"><p id="cfmMsg"></p><div class="cfm-btns"><button class="btn" id="cfmNo">Mégse</button><button class="btn danger" id="cfmYes">Igen</button></div></div>
 </div>

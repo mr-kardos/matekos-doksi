@@ -17,6 +17,16 @@ const joinedParts = () => ({
     const { parts, code } = joinParts(file);
     for (const f of parts) this.addWatchFile(f);
     return { code, map: null };
+  },
+  // dev server: a changed part is not a module of its own – the joined src/main.js is built again and the page reloads
+  // (without this the browser kept the old joined code until the server was restarted)
+  handleHotUpdate({ file, server }) {
+    const f = file.replace(/\\/g, '/');
+    if (!/\/src\/main\/[^/]+\.js$/.test(f) && !f.endsWith('/src/main.js')) return;
+    const main = f.replace(/\/src\/main(\/[^/]+)?\.js$/, '/src/main.js');
+    for (const m of server.moduleGraph.getModulesByFile(main) || []) server.moduleGraph.invalidateModule(m);
+    server.ws.send({ type: 'full-reload' });
+    return [];
   }
 });
 
@@ -27,6 +37,9 @@ export default defineConfig({
   plugins: [joinedParts()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
+  // the spell checker's WebAssembly file is found next to its module – pre-bundling moved the module and broke that
+  // (dev server only; the built app was fine)
+  optimizeDeps: { exclude: ['hunspell-wasm'] },
   envPrefix: ['VITE_', 'TAURI_ENV_'],
   build: { target: 'es2021', outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 5000 }
 });

@@ -6,17 +6,13 @@ import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { ESLint } from 'eslint';
-import globals from 'globals';
+import { rules, languageOptions } from '../eslint.config.js';
 import { transform } from 'esbuild';
 import { joinParts } from '../vite.config.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const main = path.join(root, 'src', 'main.js'), partsDir = path.join(root, 'src', 'main');
-const lint = () => new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: [{
-  languageOptions: { ecmaVersion: 2024, sourceType: 'module', globals: { ...globals.browser, __APP_VERSION__: 'readonly' } },
-  linterOptions: { reportUnusedDisableDirectives: 'off' },
-  rules: { 'no-undef': 'error', 'no-const-assign': 'error', 'no-import-assign': 'error', 'no-redeclare': 'error', 'no-dupe-keys': 'error', 'no-dupe-args': 'error', 'no-func-assign': 'error' }
-}] });
+const lint = () => new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: [{ languageOptions, rules, linterOptions: { reportUnusedDisableDirectives: 'off' } }] });   // the rules of npm run lint
 const problems = results => results.flatMap(r => r.messages.filter(m => m.severity === 2).map(m => `${path.relative(root, r.filePath)}:${m.line}  ${m.message}`));
 
 test('every file in src/main/ is listed in main.js exactly once', () => {

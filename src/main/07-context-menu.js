@@ -1,0 +1,142 @@
+/* ------------------------------------------------------------------ */
+/* The app's own right-click menu (the web view's menu is switched off) */
+/* ------------------------------------------------------------------ */
+/** The icon in front of a menu item (by its text). */
+const CTX_ICONS = [[/^Mentés képként/, 'image'], [/^Hivatkozás/, 'link'], [/^Nem törő/, 'para'], [/^Kivágás/, 'cut'], [/^Beillesztés/, 'paste'], [/^Mindent/, 'selAll'], [/^TeX-kód/, 'copy'], [/^Másolás/, 'copy'],
+  [/^Megjegyzés/, 'comment'], [/^Bekezdés/, 'para'], [/^Tabulátor/, 'tabstop'], [/^Formátummásoló/, 'painter'], [/^Formázás törlése/, 'clear'],
+  [/^Szint beljebb/, 'indent'], [/^Szint kijjebb/, 'outdent'], [/Számozás|Kezdő szám/, 'num'], [/beszúrása/, 'tblAdd'], [/^(Sor|Oszlop) törlése/, 'tblDel'],
+  [/egyesítése/, 'merge'], [/^Cella kitöltése/, 'fill'], [/^Kép cseréje/, 'image'], [/^Felirat/, 'comment'], [/^A szöveg sorában/, 'inline'], [/^Külön sorban/, 'center'],
+  [/^Körbefuttatás/, 'wrapL'], [/^Szöveg fölött/, 'front'], [/^Szöveg mögött/, 'back'], [/törlése$|^Törlés/, 'trash'], [/^Szerkesztés/, 'sigma'], [/Sortörés|Egy sorban/, 'wrapL']];
+const ctxIcon = label => (CTX_ICONS.find(([re]) => re.test(label)) || [0, 'para'])[1];
+function ctxItems(e) {
+  const t = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+  const st = editor.state, sel = st.selection, items = [];
+  const add = (label, fn, hint = '', on = true) => items.push({ label, fn, hint, on });
+  const sep = title => items.push({ sep: true, title });
+  // where was it clicked: formula, picture, table, list item
+  const mathEl = t.closest('.math'), imgEl = t.closest('.imgw') || (sel.node && sel.node.type.name === 'image' ? editor.view.nodeDOM(sel.from) : null);
+  const inTable = !!tableContext(st), inList = editor.isActive('listItem');
+  const nodePos = el => { let at = null; st.doc.descendants((n, p) => { if (at == null && editor.view.nodeDOM(p) === el) at = p; }); return at; };
+  if (mathEl) {
+    const p = nodePos(mathEl), n = p != null ? st.doc.nodeAt(p) : null;
+    sep('Képlet');
+    add('Szerkesztés…', () => mathEl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 'dupla kattintás');
+    add('TeX-kód másolása', () => n && navigator.clipboard.writeText(n.attrs.tex).then(() => toast('TeX-kód a vágólapon')));
+    add('Másolás képként', () => copyFormulaImage(mathEl), 'Wordbe, PowerPointba');
+    add('Mentés képként (SVG)…', () => saveFormulaImage(mathEl, 'svg'), 'éles minden méretben');
+    add('Mentés képként (PNG)…', () => saveFormulaImage(mathEl, 'png'));
+    add(n && n.attrs.wrap ? 'Egy sorban maradjon' : 'Sortörés a sor végén', () => { if (p != null) editor.view.dispatch(editor.state.tr.setNodeMarkup(p, undefined, { ...n.attrs, wrap: !n.attrs.wrap })); });
+    add('Képlet törlése', () => { if (p != null) editor.view.dispatch(editor.state.tr.delete(p, p + n.nodeSize)); });
+  } else if (imgEl && imgEl._kv) {
+    const k = imgEl._kv, w = k.node().attrs.wrap;
+    sep('Kép');
+    add('Körbefuttatás', () => k.setWrap('wl'), w === 'wl' || w === 'wr' ? '✓' : '');
+    add('Szöveg fölött', () => k.setWrap('over'), w === 'over' ? '✓' : '');
+    add('Szöveg mögött', () => k.setWrap('under'), w === 'under' ? '✓' : '');
+    add('Külön sorban', () => k.setWrap('ctr'), w === 'ctr' ? '✓' : '');
+    add('A szöveg sorában', () => k.setWrap('inl'), w === 'inl' ? '✓' : '');
+    add('Megjegyzés hozzáadása', () => { const p = nodePos(imgEl); if (p != null) editor.commands.setNodeSelection(p); openCommentBox(); });
+    add('Kép cseréje…', () => pickImage(1600, url => { const p = nodePos(imgEl); if (p != null) { const n = editor.state.doc.nodeAt(p); editor.view.dispatch(editor.state.tr.setNodeMarkup(p, undefined, { ...n.attrs, src: url })); } }));
+    add('Kép törlése', () => k.remove());
+  } else {
+    const hasSel = !sel.empty;
+    add('Kivágás', () => { editor.view.focus(); document.execCommand('cut'); }, 'Ctrl/⌘+X', hasSel);
+    add('Másolás', () => { editor.view.focus(); document.execCommand('copy'); }, 'Ctrl/⌘+C', hasSel);
+    add('Beillesztés', async () => {
+      editor.view.focus();
+      try {
+        const items2 = await navigator.clipboard.read();
+        for (const it of items2) if (it.types.includes('text/html')) { const h = await (await it.getType('text/html')).text(); editor.view.pasteHTML(h); return; }
+        const tx = await navigator.clipboard.readText(); editor.view.pasteText(tx);
+      } catch (err) { try { editor.view.pasteText(await navigator.clipboard.readText()); } catch (e2) { toast('A beillesztéshez használd a Ctrl/⌘+V-t.'); } }
+    }, 'Ctrl/⌘+V');
+    add('Beillesztés formázás nélkül', async () => { editor.view.focus(); try { editor.view.pasteText(await navigator.clipboard.readText()); } catch (err) { toast('A beillesztéshez használd a Ctrl/⌘+Shift+V-t.'); } });
+    add('Mindent kijelöl', () => { editor.view.focus(); editor.commands.selectAll(); }, 'Ctrl/⌘+A');
+    add('Nem törő szóköz', () => { AE().chain().focus().insertContent('\u00a0').run(); }, 'Ctrl/⌘+Shift+Szóköz');
+    if (editor.isActive('link')) add('Hivatkozás megnyitása', () => openLink(editor.getAttributes('link').href));
+    add(editor.isActive('link') ? 'Hivatkozás szerkesztése…' : 'Hivatkozás…', () => showPop('popLink', $('[data-pop="popMore"]')), 'Ctrl/⌘+K');
+    sep();
+    add('Megjegyzés hozzáadása', () => openCommentBox(), '', hasSel);
+    add('Bekezdés beállításai…', () => showPop('popPara', $('[data-pop="popPara"]')));
+    add('Formázás törlése', () => COMMANDS.clearFormat ? COMMANDS.clearFormat() : ch().unsetAllMarks().run());
+    add('Formátummásoló', () => COMMANDS.painter());
+    if (inList) {
+      sep('Lista');
+      add('Szint beljebb', () => changeListLevel(editor.view, 1), 'Tab');
+      add('Szint kijjebb', () => changeListLevel(editor.view, -1), 'Shift+Tab');
+      if (editor.isActive('orderedList')) {
+        add('Számozás újrakezdése', () => applyListAttrs('orderedList', { start: 1 }));
+        add('Kezdő szám…', () => showPop('popNum', $('[data-pop="popNum"]')));
+      }
+    }
+    if (inTable) {
+      const c = tableContext(st);
+      sep('Táblázat');
+      add('Sor beszúrása fölé', () => tableCmd('addRowBefore'));
+      add('Sor beszúrása alá', () => tableCmd('addRowAfter'));
+      add('Oszlop beszúrása balra', () => tableCmd('addColumnBefore'));
+      add('Oszlop beszúrása jobbra', () => tableCmd('addColumnAfter'));
+      add('Sor törlése', () => tableCmd('deleteRow'));
+      add('Oszlop törlése', () => tableCmd('deleteColumn'));
+      add('Cellák egyesítése / felosztása', () => tableCmd('mergeOrSplit'));
+      add(c && c.table.attrs.pin ? 'Vissza a szövegbe' : 'Szabad elhelyezés', () => { toggleTablePin(); updateToolbar(); });
+      add('Cella kitöltése…', () => showPop('popCell', $('[data-pop="popCell"]')));
+      add('Táblázat törlése', () => tableCmd('deleteTable'));
+    }
+  }
+  return items;
+}
+function openCommentBox() { if (panelView() !== 'cmt') panelVisible(true, 'cmt'); setTimeout(() => $('#cmtText').focus(), 50); }
+let ctxActions = [];
+document.addEventListener('contextmenu', e => {
+  const t = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+  if (t && t.closest('input, textarea, select')) return;                    // text boxes keep the system's copy / paste menu
+  e.preventDefault();                                                       // never the web view's own (browser) menu
+  if (!t || !t.closest('#editorHost')) return;                              // panels, top bar: no menu
+  if (t.closest('.spell-err')) return;                                      // misspelled word: the spelling popup
+  // a right-click outside the selection moves the cursor there first
+  const hit = editor.view.posAtCoords({ left: e.clientX, top: e.clientY }), sel = editor.state.selection;
+  if (hit && !t.closest('.imgw,.math') && !(hfEd && hfEd.view.dom.contains(t)) && (sel.empty || hit.pos < sel.from || hit.pos > sel.to)) editor.commands.setTextSelection(hit.pos);
+  const items = ctxItems(e); ctxActions = items;
+  const m = $('#ctxMenu');
+  m.innerHTML = items.map((it, i) => it.sep ? (it.title ? `<div class="psep"></div><div class="ctitle">${it.title}</div>` : '<div class="psep"></div>') : `<button class="pitem" role="menuitem" data-ci="${i}"${it.on ? '' : ' disabled'}><span class="cico">${svg(ctxIcon(it.label))}</span><span class="clbl">${it.label}</span><span class="phint">${it.hint || ''}</span></button>`).join('').replace(/^<div class="psep"><\/div>/, '');
+  closePops();
+  m.hidden = false;
+  const W = m.offsetWidth, H = m.offsetHeight;
+  m.style.left = Math.min(e.clientX, innerWidth - W - 6) + 'px'; m.style.top = Math.min(e.clientY, innerHeight - H - 6) + 'px';
+  openPop = m; openAnchor = null;
+}, true);
+$('#ctxMenu').addEventListener('mousedown', e => e.preventDefault());       // the selection stays
+$('#ctxMenu').addEventListener('click', e => {
+  const b = e.target.closest('[data-ci]'); if (!b) return;
+  const it = ctxActions[+b.dataset.ci]; closePops();
+  if (it && it.fn) it.fn();
+});
+
+/* format painter: applied when the mouse is released over a selection */
+function applyPainter() {
+  const ed = editor, st = ed.state, { from, to, empty } = st.selection;
+  if (!painter || empty) return;
+  const tr = st.tr;
+  const FORMAT = ['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript', 'highlight', 'textStyle'];
+  for (const n of FORMAT) { const t = st.schema.marks[n]; if (t) tr.removeMark(from, to, t); }
+  for (const m of painter.marks) tr.addMark(from, to, m);
+  st.doc.nodesBetween(from, to, (n, pos) => {
+    if (n.type.name === 'paragraph' || n.type.name === 'heading') {
+      if (painter.heading && n.type.name === 'paragraph') tr.setNodeMarkup(pos, st.schema.nodes.heading, { ...n.attrs, ...painter.para, level: painter.heading });
+      else if (!painter.heading && n.type.name === 'heading') tr.setNodeMarkup(pos, st.schema.nodes.paragraph, { ...n.attrs, ...painter.para });
+      else tr.setNodeMarkup(pos, undefined, { ...n.attrs, ...painter.para, ...(n.type.name === 'heading' ? { level: painter.heading || n.attrs.level } : {}) });
+      return false;
+    }
+  });
+  ed.view.dispatch(tr);
+  if (painter.list) {                          // the list format: the selected items get it (a new list if needed)
+    const L = painter.list;
+    if (!ed.isActive(L.type)) ed.chain().focus()[L.type === 'bulletList' ? 'toggleBulletList' : 'toggleOrderedList']().run();
+    applyListAttrs(L.type, { ...L.attrs });
+  }
+  painter = null; document.body.classList.remove('painting'); updateToolbar();
+}
+editor.view.dom.addEventListener('mouseup', () => { if (painter) setTimeout(applyPainter, 0); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && painter) { painter = null; document.body.classList.remove('painting'); updateToolbar(); } });
+

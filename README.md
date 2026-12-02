@@ -180,19 +180,48 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
 * 1.2.2: the ready-made "Feladatsor" template is the new one (`public/presets/feladatsor.mdsab`); the alignment
   button is as wide as the other buttons, with its icon in the middle.
 
+* next version (not released yet):
+  * formulas: broken TeX is shown in red with the reason in Hungarian (and announced before a PDF); pasted LaTeX
+    environments (align, gather, equation…), MathML of web pages and equations copied from Word become formulas; a
+    formula copied out arrives as its TeX; the formula editor follows its formula while the text changes; a
+    "Többsoros" tab and Shift+Enter for equations aligned at their "=" signs; a formula can be saved as SVG / PNG or
+    copied as a picture; "Számozás újrakezdése" works;
+  * long documents: typing stays fast with many tabs and formulas (tabs laid out in rounds and only where the text
+    changed, page breaks measured again only from the change on);
+  * page breaks: a Cím with its Alcím moves together with the text under it; no single line of a three-line
+    paragraph; rows without borders ("Két hasáb") continue on the next page;
+  * safety: a document file is checked before it is opened (a newer or damaged file is refused, never opened empty);
+    files are saved through a temporary file that is flushed to the disk; the app reaches only the files the user
+    chose; "quit without saving" really throws the changes away; the questions start on the safe button;
+  * Word import: pictures in the line or tied to their paragraph, Symbol characters, aligned equation systems, the
+    paper size and margins; an unreadable MathType equation is marked as an error;
+  * LaTeX export (.tex, or .zip with the pictures); Esc closes menus and the formula editor, the arrow keys move in
+    menus; help and the list of shortcuts (F1); Ctrl/⌘+N; zoom keys on a Hungarian keyboard; deleting a comment asks
+    first.
+
 ## File format
 
 `.mdoksi` is JSON: `{ app: 'matekos-doksi', v: 2, title, tpl, doc, colors, comments, customTpl }` – `doc` is the
 TipTap document, `tpl` the template. `.mdsab` (Matekos Doksi Sablon) is JSON with the template only.
+A file with a higher `v` than the app knows is refused (it was made by a newer version).
 
 ## Project layout
 
-* `src/main.js` – the app (interface, panels, files, overlays, comments, free pictures / tables)
-* `src/editor/extensions.js` – TipTap extensions (paragraph formatting, lists, tables, formulas, pictures, tabs…)
+* `src/main.js` – the list of the editor's parts in `src/main/` (one file per topic, joined into one module by
+  `vite.config.js`): setup, editor, layout, overlays, toolbar, menus, pictures, header / footer, formula editor,
+  panels, comments, templates, documents, export, home screen, start-up
+* `src/editor/extensions.js` – TipTap extensions (paragraph formatting, typing, page break, tabs…); it also passes on
+  the topical ones: `lists.js`, `tables.js`, `mathNode.js` (formulas in the text), `pictures.js` (pictures, freely
+  placed objects); `shared.js` – small helpers
 * `src/editor/pagination.js` – line-by-line page breaks
 * `src/pages.js`, `src/template.js` – page sheets, headers / footers, template defaults
-* `src/pdf.js` – exact PDF export; `src/marks.js` – eye mode; `src/shading.js` – line shading
-* `src/importDocx.js`, `src/mtef.js` – Word / MathType import; `src/markdown.js` – Markdown import / export
-* `src/mathEditor.js` – the formula editor; `src/spell.js` – spell checking; `src/fontsets.js`, `src/fonts/` – fonts
+* `src/pdf.js` – exact PDF export; `src/latex.js` – LaTeX export; `src/marks.js` – eye mode; `src/shading.js` – line shading
+* `src/importDocx.js`, `src/mtef.js` – Word / MathType import; `src/markdown.js` – Markdown import / export;
+  `src/paste.js` – pasted text, formulas from Word and web pages
+* `src/mathEditor.js` – the formula editor; `src/math.js` – MathJax; `src/spell.js` – spell checking;
+  `src/fontsets.js`, `src/fonts/` – fonts
 * `public/presets/` – built-in templates; `public/spell/` – the Hungarian dictionary
-* `src-tauri/` – the desktop app (Rust), installer settings, icons
+* `src-tauri/` – the desktop app (Rust: safe saving, file access), installer settings, icons
+* `tests/` – `npm test` (unit tests), `npm run test:app` (the whole app in a headless Chrome); `npm run lint`;
+  `scripts/set-version.mjs` – `npm run set-version -- 1.3.0`; GitHub runs the tests on every push
+  (`.github/workflows/test.yml`)

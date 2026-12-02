@@ -23,6 +23,7 @@ function hfRenderCache() {
   setHfHTML(map);
 }
 let hfOpen = null;        // {kind, v, i, box, eds}
+let hfFocusPending = false;   // the header / footer just opened gets the focus in the next frame
 const hfEds = [];         // the three cell editors while open
 /** Header/footer lines run across the whole box: under (or above) all three columns. */
 function hfRules() { /* lines are set by the template (box) and by the paragraphs (columns) */ }
@@ -62,7 +63,19 @@ function editHF(kind, v, keep) {
   hfOpen = { kind, v, i, box };
   const fc = keep && keep.cell ? hfEds.find(e => e._cell === keep.cell) : hfEds[0];
   hfEd = fc || hfEds[0];
-  if (!keep || keep.focus) requestAnimationFrame(() => hfEd && hfEd.commands.focus('end'));
+  // the focus goes there in the next frame; until then it counts as focused, so a redraw of the pages in between
+  // (which opens the header again) keeps it (before: the header opened without the cursor, the typing went elsewhere)
+  if (!keep || keep.focus) {
+    hfFocusPending = true;
+    // (its own editor, not hfEd: a focus of the main text still pending – e.g. right after a link was set – clears
+    // hfEd when it arrives, and the header was then left without the cursor)
+    const target = hfEd, opened = hfOpen;
+    requestAnimationFrame(() => {
+      hfFocusPending = false;
+      if (hfOpen !== opened || !target || target.isDestroyed) return;
+      hfEd = target; target.commands.focus('end');
+    });
+  }
   updateToolbar(); fillPanel();
 }
 function closeHF() {

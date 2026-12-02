@@ -7,7 +7,9 @@
     "dev": "node scripts/copy-mathjax.mjs && vite",
     "build": "node scripts/copy-mathjax.mjs && vite build",
     "test": "node --test",
-    "test:app": "vite build && node --test tests/app.e2e.mjs",
+    "test:app": "npm run build && node --test tests/app.e2e.mjs",
+    "lint": "node scripts/lint.mjs",
+    "set-version": "node scripts/set-version.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -46,6 +48,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.11.5",
+    "esbuild": "0.28.2",
     "eslint": "10.14.0",
     "fake-indexeddb": "6.2.8",
     "globals": "17.14.0",

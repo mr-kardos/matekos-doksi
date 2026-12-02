@@ -223,7 +223,7 @@ function build() {
     if (e.key === 'Enter' && e.shiftKey) { stop(); newRow(); return; }
     if (e.key === 'Escape') { stop(); close(); return; }
     if (mod && !e.altKey && k === 'm') { stop(); apply(); return; }
-    if (mod && !e.altKey && k === 'h') { stop(); mf.executeCommand('moveToSuperscript'); return; }
+    if (mod && !e.altKey && k === 'h')   /* (with or without Shift: ⌘+H hides the app on a Mac) */ { stop(); mf.executeCommand('moveToSuperscript'); return; }
     if (mod && !e.altKey && k === 'l') { stop(); mf.executeCommand('moveToSubscript'); return; }
     // the character the keyboard really produced (MathLive may guess the layout wrongly: on a Hungarian
     // keyboard Shift+7 is "=", which it took for "/" and turned into a fraction)
@@ -272,6 +272,13 @@ function build() {
   cats.addEventListener('mousedown', e => e.preventDefault());
   cats.addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (b) showCat(b.dataset.c === 'fav' ? 'fav' : +b.dataset.c); });
   dlg.querySelector('#mdX').addEventListener('click', close);
+  // Esc closes the formula editor wherever the focus is (it is not a modal window: the text may have the focus) –
+  // unless a menu / popup or a question is open: Esc closes that first
+  addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || dlg.hidden) return;
+    if (document.querySelector('.pop:not([hidden]), #cfm:not([hidden]), #helpBox:not([hidden])')) return;
+    e.preventDefault(); close();
+  });
   dlg.querySelector('#mdCancel').addEventListener('click', close);
   dlg.querySelector('#mdOk').addEventListener('click', apply);
   dlg.querySelector('#mdDel').addEventListener('click', () => { const d = onDelete; hide(); d && d(); });
@@ -285,7 +292,7 @@ function build() {
   });
   head.addEventListener('pointermove', e => {
     if (!dragging) return;
-    const w = dlg.offsetWidth, h = dlg.offsetHeight;
+    const w = dlg.offsetWidth;
     dlg.style.left = Math.max(0, Math.min(innerWidth - w, e.clientX - dragging.dx)) + 'px';
     dlg.style.top = Math.max(0, Math.min(innerHeight - 40, e.clientY - dragging.dy)) + 'px';
     dlg.style.transform = 'none';

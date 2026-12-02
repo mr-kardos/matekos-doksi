@@ -18,7 +18,7 @@ function docStats() {
   // lines as they are on the pages (hidden holder lines and the app's own marks left out)
   let lines = 0;
   for (const b of editor.view.dom.querySelectorAll('p,h1,h2,h3')) {
-    if (!b.getBoundingClientRect().height || b.closest('.pinned') && false) continue;
+    if (!b.getBoundingClientRect().height) continue;
     const r = document.createRange(); r.selectNodeContents(b);
     const tops = new Set();
     for (const q of r.getClientRects()) if (q.width > 1 && q.height > 4) tops.add(Math.round(q.bottom / 4));

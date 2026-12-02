@@ -14,7 +14,7 @@ function applyLayout(n) {
     const { kind, v } = hfOpen;
     for (const ed of hfEds) tpl[kind][v][ed._cell] = ed.getJSON();
     hfRenderCache();
-    reopen = { kind, v, cell: hfEd && hfEd._cell, focus: hfEds.some(e => e.isFocused) };
+    reopen = { kind, v, cell: hfEd && hfEd._cell, focus: hfFocusPending || hfEds.some(e => e.isFocused) };
   }
   const before = pagesEl.firstChild;
   renderSheets(pagesEl, n, tpl, $('#docTitle').value);
