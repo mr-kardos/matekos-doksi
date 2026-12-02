@@ -1,4 +1,4 @@
-# Matekos Doksi 1.3.0
+# Matekos Doksi 1.3.1
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**
@@ -198,6 +198,17 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
   * LaTeX export (.tex, or .zip with the pictures); Esc closes menus and the formula editor, the arrow keys move in
     menus; help and the list of shortcuts (F1); Ctrl/⌘+N; zoom keys on a Hungarian keyboard; deleting a comment asks
     first.
+
+* 1.3.1:
+  * pasting from Word: MathType formulas become formulas (read from the clipboard's RTF; an unreadable one is a
+    boxed "?" with a warning); Word formulas pasted on the Mac no longer arrive twice, nor do KaTeX / MathJax
+    formulas of web pages; a degree sign already in a superscript gets one superscript;
+  * pictures land exactly where they are dropped; the text around one or more pictures settles fully (no line under
+    a picture, no empty band below it);
+  * eye mode: a menu to choose what it shows – text formatting, paragraph formatting, formulas highlighted;
+  * lists: space before / after set on items stays as set, also when the level changes or the numbering restarts;
+  * the page count at the bottom of the left panel; resizing the side panels is smooth; a little room after the
+    paragraph style box.
 
 ## File format
 
