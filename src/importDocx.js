@@ -41,7 +41,7 @@ function omText(r) {
   let s = ts.length ? ts.map(t => t.textContent).join('') : [...r.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('');
   const plain = kid(kid(r, 'm:rPr'), 'm:nor') || prop(r, 'm:rPr', 'm:sty') === 'p' && /^[A-Za-zÀ-ž]{2,}$/.test(s) && !FN.has(s);
   if (plain && /[A-Za-zÀ-ž]/.test(s)) return `\\text{${s.replace(/[{}\\]/g, '')}}`;
-  let out = '';
+  let out = kid(kid(r, 'm:rPr'), 'm:aln') ? '\u0001' : '';          // an alignment point of an equation system (see m:eqArr)
   for (const ch of s) out += OM_UNI[ch] ?? ch;
   return out.replace(/\b(sin|cos|tan|tg|ctg|cot|log|ln|lg|exp|lim)\b/g, '\\$1 ');
 }
@@ -73,14 +73,19 @@ function om(el) {
     case 'm:limLow': { const e = sub('m:e').trim(); return /^\\?lim$/.test(e.replace(/\\text\{|\}/g, '')) ? `\\lim_{${sub('m:lim')}}` : `\\underset{${sub('m:lim')}}{${e}}`; }
     case 'm:limUpp': return `\\overset{${sub('m:lim')}}{${sub('m:e')}}`;
     case 'm:m': return `\\begin{matrix}${kidsOf(el, 'm:mr').map(r => kidsOf(r, 'm:e').map(om).join(' & ')).join(' \\\\ ')}\\end{matrix}`;
-    case 'm:eqArr': return `\\begin{aligned}${kidsOf(el, 'm:e').map(om).map(x => x.replace(/&/g, '')).join(' \\\\ ')}\\end{aligned}`;
+    case 'm:eqArr': {
+      // an equation system: Word's alignment marks (& in the rows, usually before "=") become TeX alignment points;
+      // without any, the rows stay centred under each other, as in Word
+      const rows = kidsOf(el, 'm:e').map(om).map(x => x.replace(/\\&|\u0001/g, '&'));
+      return rows.some(r => r.includes('&')) ? `\\begin{aligned}${rows.join(' \\\\ ')}\\end{aligned}` : `\\begin{gathered}${rows.join(' \\\\ ')}\\end{gathered}`;
+    }
     case 'm:borderBox': return `\\boxed{${sub('m:e')}}`;
     case 'm:box': case 'm:e': case 'm:num': case 'm:den': case 'm:sub': case 'm:sup': case 'm:deg': case 'm:lim': case 'm:fName':
     case 'm:oMath': case 'm:oMathPara': return all();
     default: return el.tagName.endsWith('Pr') ? '' : all();
   }
 }
-const tidy = t => t.replace(/(\d),(?=\d)/g, '$1{,}').replace(/\s{2,}/g, ' ').replace(/\{\s+/g, '{').replace(/\s+\}/g, '}').trim();
+const tidy = t => t.replace(/\u0001/g, '').replace(/(\d),(?=\d)/g, '$1{,}').replace(/\s{2,}/g, ' ').replace(/\{\s+/g, '{').replace(/\s+\}/g, '}').trim();
 /** A Word equation (an m:oMath / m:oMathPara element) -> TeX – for .docx files and for equations pasted from Word. */
 export function ommlToTeX(el) { return tidy(om(el)); }
 
@@ -161,6 +166,66 @@ export function mapFont(name) {
   return null;
 }
 
+/* ---------- characters of the Symbol font (older worksheets: π, α, ≤ typed in "Symbol") -> Unicode ---------- */
+const SYMBOL = (() => {
+  const m = {}, put = (from, s) => [...s].forEach((c, i) => { m[from + i] = c; });
+  put(0x20, ' !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_');
+  put(0x61, 'αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼');
+  put(0xa0, '€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊〈®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪');
+  put(0xf1, '〉∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭');
+  return m;
+})();
+/** A few Wingdings symbols that appear in worksheets (ticks, crosses, arrows, bullets). */
+const WINGDINGS = { 0xfc: '✓', 0xfb: '✗', 0xfd: '☒', 0xfe: '☑', 0xa8: '☐', 0x6f: '☐', 0x6c: '●', 0x6e: '■', 0xa7: '▪', 0x9f: '•', 0xd8: '➢', 0xe0: '→', 0xe8: '➔', 0x4a: '☺', 0x4c: '☹' };
+/** A character code in a symbol font (0x20–0xFF, or the same in the private area F020–F0FF) -> Unicode, or null. */
+export function symbolChar(font, code) {
+  const c = code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code;
+  const f = String(font || '').toLowerCase();
+  if (/^symbol$/.test(f)) return SYMBOL[c] ?? null;
+  if (/wingdings/.test(f)) return WINGDINGS[c] ?? null;
+  return code >= 0xf000 && code <= 0xf0ff ? null : String.fromCodePoint(code);
+}
+const runFont = rPr => { const f = kid(rPr, 'w:rFonts'); return f ? (f.getAttribute('w:ascii') || f.getAttribute('w:hAnsi') || '') : ''; };
+
+/* ---------- pictures ---------- */
+const EMU_PX = 9525;                                  // 914 400 EMU = 1 inch = 96 px
+const ptPx = v => parseFloat(v) * (/in$/.test(v) ? 96 : /cm$/.test(v) ? 96 / 2.54 : /mm$/.test(v) ? 96 / 25.4 : /px$/.test(v) ? 1 : 96 / 72);
+/** Width (px) from a VML style ("width:120pt;height:40pt;position:absolute…"); null when not given. */
+const vmlWidth = style => { const m = /(?:^|;)\s*width\s*:\s*([\d.]+[a-z]*)/i.exec(style || ''); return m ? Math.round(ptPx(m[1])) : null; };
+/**
+ * Where an anchored (floating) Word picture goes in the app – only when its place is tied to its paragraph, so it
+ * keeps the same place relative to the paragraph:
+ *   text wrapping on one side (square / tight / through), vertical position from the paragraph or line, horizontal
+ *   from the margin / column  ->  a picture floating left or right ('wl' / 'wr') with the same offsets;
+ *   "top and bottom" wrapping at the top of the paragraph  ->  a picture on its own line, with the same alignment.
+ * Anything else (placed on the page, behind / in front of the text, centred with text on both sides) -> null.
+ */
+export function anchorPlacement(anchor, width, colW) {
+  if (!anchor || anchor.getAttribute('behindDoc') === '1') return null;
+  const posH = kid(anchor, 'wp:positionH'), posV = kid(anchor, 'wp:positionV');
+  if (!posH || !posV) return null;
+  const vRel = posV.getAttribute('relativeFrom'), hRel = posH.getAttribute('relativeFrom');
+  if (!['paragraph', 'line'].includes(vRel) || !['margin', 'column'].includes(hRel)) return null;
+  const vAlign = kid(posV, 'wp:align') && kid(posV, 'wp:align').textContent.trim(), vOffE = kid(posV, 'wp:posOffset');
+  if (vAlign && vAlign !== 'top') return null;
+  const dy = vOffE ? Math.round(+vOffE.textContent / EMU_PX) : 0;
+  if (dy < -4) return null;                                               // above its own paragraph
+  const hAlign = kid(posH, 'wp:align') && kid(posH, 'wp:align').textContent.trim(), hOffE = kid(posH, 'wp:posOffset');
+  const hOff = hOffE ? +hOffE.textContent / EMU_PX : null;
+  if (!hAlign && hOff == null) return null;
+  const side = hAlign === 'right' || hAlign === 'outside' ? 'right' : hAlign === 'center' ? 'center'
+    : hAlign ? 'left' : (hOff + width / 2 > colW / 2 + 1 ? 'right' : 'left');
+  const wrap = ['wp:wrapSquare', 'wp:wrapTight', 'wp:wrapThrough', 'wp:wrapTopAndBottom', 'wp:wrapNone'].find(t => kid(anchor, t));
+  if (wrap === 'wp:wrapTopAndBottom') {
+    if (Math.abs(dy) > 24) return null;                                   // not at the top of its paragraph
+    const align = side === 'center' || (hOff != null && Math.abs(hOff + width / 2 - colW / 2) < 8) ? 'center' : side;
+    return { own: true, align, rel: vRel };
+  }
+  if (!wrap || wrap === 'wp:wrapNone' || side === 'center') return null;
+  const dx = hAlign ? 0 : side === 'left' ? Math.max(0, Math.round(hOff)) : Math.max(0, Math.round(colW - hOff - width));
+  return { wrap: side === 'left' ? 'wl' : 'wr', dx, dy: Math.max(0, dy), rel: vRel };
+}
+
 const HL = { yellow: '#fff176', green: '#c5f0a4', cyan: '#b3ecf5', magenta: '#f8bbd0', blue: '#b3d4fc', red: '#ffb3b3', darkYellow: '#ffd59e', lightGray: '#e0e0e0', darkGray: '#bdbdbd' };
 
 /**
@@ -173,7 +238,16 @@ export async function importDocx(buf) {
   const rels = await relsOf(zip, 'word/_rels/document.xml.rels');
   const { st: styles, def } = readStyles(await readXML(zip, 'word/styles.xml'));
   const numbering = readNumbering(await readXML(zip, 'word/numbering.xml'));
-  const report = { paragraphs: 0, mathtype: 0, mathtypeFailed: 0, omml: 0, objects: 0, tables: 0, columns: 0, skipped: new Set() };
+  const report = { paragraphs: 0, mathtype: 0, mathtypeFailed: 0, omml: 0, objects: 0, tables: 0, columns: 0, images: 0,
+    imagesPlaced: 0, imagesFormat: 0, shapes: 0, symbolsUnknown: 0, skipped: new Set() };
+  // the width of the text column (px): a picture placed from the right edge keeps its distance from it
+  const colW = (() => {
+    const sp = docX.getElementsByTagName('w:body')[0] && kid(docX.getElementsByTagName('w:body')[0], 'w:sectPr');
+    const sz = kid(sp, 'w:pgSz'), mar = kid(sp, 'w:pgMar');
+    const w = sz ? Math.min(+sz.getAttribute('w:w'), +sz.getAttribute('w:h')) : 11906;      // (portrait)
+    const l = mar ? +(mar.getAttribute('w:left') ?? mar.getAttribute('w:start') ?? 1418) : 1418, r = mar ? +(mar.getAttribute('w:right') ?? mar.getAttribute('w:end') ?? 1418) : 1418;
+    return Math.max(100, (w - l - r) / 15);
+  })();
   const media = {};
   const dataURL = async rid => {
     const r = rels[rid]; if (!r || r.mode === 'External') return null;
@@ -213,8 +287,8 @@ export async function importDocx(buf) {
       for (const c of el.children) {
         switch (c.tagName) {
           case 'w:r': {
-            const marks = marksOf(kid(c, 'w:rPr'), pStyleSize);
-            for (const x of c.children) await runChild(x, marks);
+            const rPr = kid(c, 'w:rPr'), marks = marksOf(rPr, pStyleSize), font = runFont(rPr);
+            for (const x of c.children) await runChild(x, marks, font);
             break;
           }
           case 'w:hyperlink': case 'w:ins': case 'w:smartTag': case 'w:fldSimple': case 'w:sdtContent': case 'w:customXml': await walk(c); break;
@@ -228,22 +302,39 @@ export async function importDocx(buf) {
         }
       }
     };
-    async function runChild(x, marks) {
-      if (x.tagName === 'w:t') text(x.textContent, marks);
+    // text in a symbol font (Symbol, Wingdings): its real characters
+    const symText = (t, font) => {
+      if (!/^symbol$|wingdings/i.test(font || '')) return t;
+      let s = ''; for (const ch of t) { const u = symbolChar(font, ch.codePointAt(0)); if (u == null) report.symbolsUnknown++; s += u ?? '?'; }
+      return s;
+    };
+    async function runChild(x, marks, font) {
+      if (x.tagName === 'w:t') text(symText(x.textContent, font), marks);
       else if (x.tagName === 'w:tab') out.push({ type: 'tab' });
       else if (x.tagName === 'w:br' || x.tagName === 'w:cr') { const ty = val(x, 'w:type'); out.push({ type: ty === 'page' ? '__pagebreak' : ty === 'column' ? '__colbreak' : 'hardBreak' }); }
       else if (x.tagName === 'w:noBreakHyphen') text('-', marks);
-      else if (x.tagName === 'w:sym') { const ch = parseInt(x.getAttribute('w:char') || '0', 16); text(String.fromCodePoint(ch >= 0xf000 ? ch - 0xf000 : ch), marks); }
+      else if (x.tagName === 'w:sym') {
+        const ch = parseInt(x.getAttribute('w:char') || '0', 16), u = symbolChar(x.getAttribute('w:font') || font, ch);
+        if (u == null) report.symbolsUnknown++;
+        text(u ?? '?', marks);
+      }
       else if (x.tagName === 'w:object') await object(x, marks);
       else if (x.tagName === 'w:drawing') await drawing(x);
       else if (x.tagName === 'w:pict') await pict(x);
       else if (x.tagName === 'mc:AlternateContent') {       // newer content with an older fallback
         const choice = kid(x, 'mc:Choice'), fb = kid(x, 'mc:Fallback');
         const use = choice && choice.getElementsByTagName('w:drawing').length ? choice : (fb || choice);
-        if (use) for (const y of use.children) await runChild(y, marks);
+        if (use) for (const y of use.children) await runChild(y, marks, font);
       }
     }
-    // MathType / Equation Editor object (or an embedded picture)
+    const pushImage = (attrs, place) => {
+      report.images++;
+      const node = { type: 'image', attrs };
+      if (place && place.own) out.push({ type: '__imgpara', node: { ...node, attrs: { ...attrs, wrap: 'inl' } }, align: place.align });
+      else if (place && place.rel === 'paragraph') out.push({ type: '__float', node });   // goes to the start of its paragraph
+      else out.push(node);
+    };
+    // MathType / Equation Editor object – or another embedded object, shown by its picture
     async function object(x, marks) {
       const ole = x.getElementsByTagName('o:OLEObject')[0];
       const prog = ole ? ole.getAttribute('ProgID') || '' : '';
@@ -252,18 +343,48 @@ export async function importDocx(buf) {
         try {
           if (!f) throw new Error('missing');
           const tex = tidy(oleToTeX(await f.async('uint8array')));
+          if (!tex) throw new Error('empty');
           out.push({ type: 'math', attrs: { tex, display: false, wrap: true }, ...(marks.length ? { marks: marks.filter(m => m.type === 'bold' || m.type === 'textStyle') } : {}) });
           report.mathtype++;
         } catch (e) {
+          // not the picture Word keeps of it (that may be outdated or unreadable): a clear mark of the error
           report.mathtypeFailed++;
-          out.push({ type: 'text', text: '[képlet]', marks: [{ type: 'highlight', attrs: { color: '#ffb3b3' } }] });
+          out.push({ type: 'text', text: '⚠ MathType-képlet: nem sikerült beolvasni', marks: [{ type: 'bold' }, { type: 'textStyle', attrs: { color: '#c0392b' } }, { type: 'highlight', attrs: { color: '#ffd6d6' } }] });
         }
         return;
       }
-      report.objects++;                         // pictures, charts and other objects are not imported
+      // any other object (a drawing, a chart from another program…): its picture, where it stands in the line
+      const im = x.getElementsByTagName('v:imagedata')[0], shape = x.getElementsByTagName('v:shape')[0];
+      const src = im ? await dataURL(im.getAttribute('r:id')) : null;
+      if (!src) { if (im) report.imagesFormat++; else report.objects++; return; }
+      pushImage({ src, wrap: 'inl', width: vmlWidth(shape && shape.getAttribute('style')) });
     }
-    async function drawing() { report.objects++; }
-    async function pict() { report.objects++; }
+    // a picture of Word (DrawingML): in the line, or anchored to its paragraph
+    async function drawing(d) {
+      const inline = kid(d, 'wp:inline'), anchor = kid(d, 'wp:anchor'), box = inline || anchor;
+      const blip = box && box.getElementsByTagName('a:blip')[0];
+      if (!box || !blip || !box.getElementsByTagName('pic:pic').length) { report.shapes++; return; }   // text box, shape, chart, SmartArt: Word keeps no picture of them
+      const src = await dataURL(blip.getAttribute('r:embed'));
+      if (!src) { report.imagesFormat++; return; }
+      const ext = kid(box, 'wp:extent'), width = ext ? Math.round(+ext.getAttribute('cx') / EMU_PX) : null;
+      const sr = box.getElementsByTagName('a:srcRect')[0];
+      const crop = sr && ['l', 't', 'r', 'b'].some(k => +sr.getAttribute(k)) ? Object.fromEntries(['l', 't', 'r', 'b'].map(k => [k, Math.max(0, +(sr.getAttribute(k) || 0)) / 100000])) : null;
+      const attrs = { src, width, ...(crop ? { crop } : {}) };
+      if (inline) { pushImage({ ...attrs, wrap: 'inl' }); return; }
+      const place = anchorPlacement(anchor, width || 0, colW);
+      if (!place) { report.imagesPlaced++; return; }
+      pushImage(place.own ? attrs : { ...attrs, wrap: place.wrap, dx: place.dx, dy: place.dy }, place);
+    }
+    // an older Word picture (VML): only one in the line – a positioned one, or a text box, is left out
+    async function pict(x) {
+      const shape = x.getElementsByTagName('v:shape')[0], im = x.getElementsByTagName('v:imagedata')[0];
+      const style = shape ? shape.getAttribute('style') || '' : '';
+      if (!im || x.getElementsByTagName('v:textbox').length) { report.shapes++; return; }
+      if (/position\s*:\s*absolute/i.test(style)) { report.imagesPlaced++; return; }
+      const src = await dataURL(im.getAttribute('r:id'));
+      if (!src) { report.imagesFormat++; return; }
+      pushImage({ src, wrap: 'inl', width: vmlWidth(style) });
+    }
     await walk(p);
     return out;
   }
@@ -288,7 +409,11 @@ export async function importDocx(buf) {
       if (first > 0.1) attrs.firstLine = STEP;
       else if (hang > 0.1) { attrs.firstLine = -STEP; attrs.indentLeft = Math.max(attrs.indentLeft || 0, STEP); }
     }
-    const content = await inlines(p, sty && sty.size);
+    let content = await inlines(p, sty && sty.size);
+    // pictures anchored to the paragraph: at its start (Word measures their offset from the top of the paragraph);
+    // pictures with "top and bottom" wrapping at its top: their own line above the text, with the same alignment
+    const imgParas = content.filter(n => n.type === '__imgpara');
+    content = [...content.filter(n => n.type === '__float').map(n => n.node), ...content.filter(n => n.type !== '__float' && n.type !== '__imgpara')];
     while (content.length && content[0].type === 'hardBreak') content.shift();
     while (content.length && content[content.length - 1].type === 'hardBreak') content.pop();
     for (const n of content) if (n.type === 'text') n.text = n.text.replace(/\u00a0+$/, '');
@@ -302,8 +427,8 @@ export async function importDocx(buf) {
     for (const n of content) { if (n.type === '__pagebreak' || n.type === '__colbreak') { parts.push([]); kinds.push(n.type); } else parts[parts.length - 1].push(n); }
     const mk = c => level ? { type: 'heading', attrs: { level: Math.min(3, level), ...attrs }, ...(c.length ? { content: c } : {}) }
       : { type: 'paragraph', attrs, ...(c.length ? { content: c } : {}) };
-    const nodes = [];
-    parts.forEach((c, i) => { if (i) nodes.push({ type: kinds[i - 1] === '__colbreak' ? '__colbreak' : 'pageBreak' }); if (c.length || i === 0 || i === parts.length - 1) nodes.push(mk(c)); });
+    const nodes = imgParas.map(ip => ({ type: 'paragraph', attrs: ip.align === 'center' || ip.align === 'right' ? { textAlign: ip.align } : {}, content: [ip.node] }));
+    parts.forEach((c, i) => { if (i) nodes.push({ type: kinds[i - 1] === '__colbreak' ? '__colbreak' : 'pageBreak' }); if (c.length || ((i === 0 || i === parts.length - 1) && !(imgParas.length && parts.length === 1))) nodes.push(mk(c)); });   // (a paragraph that held only a picture: no empty line after it)
     if (list && list.numId) { for (const n of nodes) if (n.attrs) { delete n.attrs.indentLeft; delete n.attrs.firstLine; } }
     return { nodes, list: list && list.numId ? list : null };
   }
@@ -430,7 +555,8 @@ export async function importDocx(buf) {
     const sz = kid(sect, 'w:pgSz'), mar = kid(sect, 'w:pgMar');
     const w = sz ? +sz.getAttribute('w:w') * MM_PER_TWIP : 210, h = sz ? +sz.getAttribute('w:h') * MM_PER_TWIP : 297;
     const known = [['A4', 210, 297], ['A5', 148, 210], ['A6', 105, 148], ['A3', 297, 420]].find(([, a, b]) => Math.abs(a - Math.min(w, h)) < 2 && Math.abs(b - Math.max(w, h)) < 2);
-    page = { page: known ? known[0] : 'custom', pageW: Math.round(w), pageH: Math.round(h) };
+    // always upright: a landscape Word page comes in as the same paper standing (the app has no landscape pages)
+    page = { page: known ? known[0] : 'custom', pageW: Math.round(Math.min(w, h)), pageH: Math.round(Math.max(w, h)) };
     if (mar) page.margins = { top: Math.round(+mar.getAttribute('w:top') * MM_PER_TWIP), bottom: Math.round(+mar.getAttribute('w:bottom') * MM_PER_TWIP), left: Math.round(+(mar.getAttribute('w:left') ?? mar.getAttribute('w:start')) * MM_PER_TWIP), right: Math.round(+(mar.getAttribute('w:right') ?? mar.getAttribute('w:end')) * MM_PER_TWIP) };
     if (kid(sect, 'w:headerReference') || kid(sect, 'w:footerReference')) report.skipped.add('élőfej / élőláb (a sablonban állítható be)');
   }

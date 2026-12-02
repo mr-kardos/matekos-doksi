@@ -31,6 +31,7 @@ input[type=checkbox], input[type=radio]{ accent-color:var(--accent); }
 .status.saved{ color:var(--ink-2); } .status.saved::before{ display:none; }
 .status.unsaved{ color:var(--accent); } .status.unsaved::before{ background:var(--accent); }
 .status.msg::before{ display:none; }
+.status.warn{ color:#fff; background:#c0392b; border-radius:6px; padding:2px 8px; cursor:help; } .status.warn::before{ background:#fff; }
 .tplbtn{ display:inline-flex; align-items:center; justify-content:center; gap:4px; max-width:240px; }
 .tplbtn .tpll{ font-weight:400; color:var(--ink-2); }
 .tplbtn b{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

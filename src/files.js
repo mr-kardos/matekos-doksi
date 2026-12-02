@@ -15,15 +15,11 @@ export const titleOfFile = name => String(name || '').replace(DOC_EXT, '');
 /** Desktop: write a file so that a crash or a full disk in the middle of saving cannot ruin the previous version –
  *  the new content goes into a temporary file next to it, which then takes the place of the old file in one step. */
 async function writeTextSafely(path, text) {
-  const { writeTextFile, rename, remove } = await import('@tauri-apps/plugin-fs');
-  const tmp = path + '.tmp';
-  let written = false;
-  try { await writeTextFile(tmp, text); written = true; } catch (e) { /* e.g. no right to create a new file here */ }
-  if (written) {
-    try { await rename(tmp, path); return; }
-    catch (e) { try { await remove(tmp); } catch (e2) { /* stays behind */ } }
-  }
-  await writeTextFile(path, text);
+  // the desktop app's own command (src-tauri/src/lib.rs): temporary file, flushed to the disk, swapped in – and only
+  // for a file the user chose; it never falls back to overwriting the file directly
+  const { invoke } = await import('@tauri-apps/api/core');
+  try { await invoke('save_text_file', { path, text }); }
+  catch (e) { throw new Error(typeof e === 'string' ? e : (e && e.message) || String(e)); }
 }
 
 /* ---------- recently used documents (shown on the home screen) ---------- */
@@ -35,10 +31,20 @@ const setRecent = l => { try { localStorage.setItem(RECENT, JSON.stringify(l.sli
 export function noteRecent(path) { if (path) setRecent([{ path, at: Date.now() }, ...recentFiles().filter(r => r.path !== path)]); }
 export function forgetRecent(path) { setRecent(recentFiles().filter(r => r.path !== path)); }
 
-export function documentJSON(data) { return JSON.stringify({ app: 'matekos-doksi', v: 2, ...data }); }
+/** The version of the .mdoksi format this app writes (and the newest it can read). */
+export const DOC_VERSION = 2;
+export function documentJSON(data) { return JSON.stringify({ app: 'matekos-doksi', v: DOC_VERSION, ...data }); }
+/** A file this app must not open: from a newer version, or not a Matekos Doksi document at all. */
+export class DocumentError extends Error {}
 /** Reads .mdoksi (JSON) – and .html files saved by earlier browser test versions. */
 export function parseDocumentFile(text) {
-  if (/^\s*\{/.test(text)) return JSON.parse(text);
+  if (/^\s*\{/.test(text)) {
+    let d;
+    try { d = JSON.parse(text); } catch (e) { throw new DocumentError('A fájl sérült (nem olvasható Matekos Doksi dokumentum).'); }
+    if (!d || typeof d !== 'object' || (d.app && d.app !== 'matekos-doksi')) throw new DocumentError('Ez a fájl nem Matekos Doksi dokumentum.');
+    if (+d.v > DOC_VERSION) throw new DocumentError('Ezt a dokumentumot a Matekos Doksi egy újabb változata készítette. Frissítsd a programot, hogy megnyithasd.');
+    return d;
+  }
   const d = new DOMParser().parseFromString(text, 'text/html');
   const s = d.getElementById('mdoksi-data') || d.getElementById('kiadvany-data');
   if (!s) throw new Error('nem Matekos Doksi dokumentum');
@@ -50,11 +56,20 @@ export async function saveDocument(data, saveAs) {
   const json = documentJSON(data);
   const { save } = await import('@tauri-apps/plugin-dialog');
   let path = !saveAs && currentPath && /\.mdoksi$/i.test(currentPath) ? currentPath : null;
+  const ask = async () => save({ defaultPath: path || safeName(data.title) + '.mdoksi', filters: [{ name: 'Matekos Doksi dokumentum', extensions: ['mdoksi'] }] });
   if (!path) {
-    path = await save({ defaultPath: safeName(data.title) + '.mdoksi', filters: [{ name: 'Matekos Doksi dokumentum', extensions: ['mdoksi'] }] });
+    path = await ask();
     if (!path) return 'Mentés megszakítva';
   }
-  await writeTextSafely(path, json);
+  try { await writeTextSafely(path, json); }
+  catch (e) {
+    // the document's own file, but the app may no longer write it (e.g. chosen before an update): the save dialog,
+    // already at that file, gives the access back with one click
+    if (saveAs || path !== currentPath || await fileState(path) !== null) throw e;
+    path = await ask();
+    if (!path) return 'Mentés megszakítva';
+    await writeTextSafely(path, json);
+  }
   currentPath = path; noteRecent(path);
   return 'Mentve';
 }
@@ -64,10 +79,11 @@ export async function renameCurrentFile(newTitle) {
   const name = safeName(newTitle) + '.mdoksi';
   if (currentPath) {
     if (baseName(currentPath) === name) return name;
-    const { rename, exists } = await import('@tauri-apps/plugin-fs');
+    const { invoke } = await import('@tauri-apps/api/core');
     const target = currentPath.slice(0, currentPath.length - baseName(currentPath).length) + name;
-    if (await exists(target)) throw new Error(`Ebben a mappában már van „${name}” nevű fájl.`);
-    await rename(currentPath, target);
+    // (the desktop app checks that the new name stays in the same folder and is not taken)
+    try { await invoke('rename_document', { from: currentPath, to: target }); }
+    catch (e) { throw new Error(typeof e === 'string' ? e : (e && e.message) || String(e)); }
     forgetRecent(currentPath); currentPath = target; noteRecent(target); return name;
   }
   return null;
@@ -75,7 +91,7 @@ export async function renameCurrentFile(newTitle) {
 /** Does the document's file still exist where it was (it may have been renamed or moved outside the app)? */
 export async function currentFileExists() {
   if (!currentPath) return true;
-  try { const { exists } = await import('@tauri-apps/plugin-fs'); return await exists(currentPath); } catch (e) { return true; }
+  const st = await fileState(currentPath); return st !== false;      // (no access: it is there; saving then asks for the place)
 }
 
 /** Pick a document. Returns {data, path, name} or null (or {error}). */
@@ -92,6 +108,17 @@ export async function openPathFile(path) {
   try { const data = parseDocumentFile(text); if (/\.mdoksi$/i.test(path)) noteRecent(path); return { data, path, name: baseName(path) }; }
   catch (e) { return { error: e }; }
 }
+/** Is the file still there? true / false, or null when the app may not look at it (no access granted any more). */
+export async function fileState(path) {
+  try { const { exists } = await import('@tauri-apps/plugin-fs'); return await exists(path); } catch (e) { return null; }
+}
+/** A file the app may no longer reach (e.g. from before an update): the user points at it again in the open
+ *  dialog, which gives the app access to it again. Returns the chosen path or null. */
+export async function reopenWithDialog(path) {
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const p = await open({ multiple: false, defaultPath: path, filters: [{ name: 'Matekos Doksi dokumentum', extensions: ['mdoksi'] }] });
+  return p || null;
+}
 /** Desktop: files the operating system asked us to open (double-click), plus later requests. */
 export async function watchOpenedFiles(onFile) {
   const { invoke } = await import('@tauri-apps/api/core');
@@ -101,6 +128,20 @@ export async function watchOpenedFiles(onFile) {
   return first && first.length ? first[0] : null;
 }
 
+/** Save an exported file (text or bytes) to a place the user chooses. Returns the file name, or null if cancelled. */
+export async function saveFileAs(data, defaultName, filterName, ext, mime = 'application/octet-stream') {
+  if (isTauri()) {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const { writeFile, writeTextFile } = await import('@tauri-apps/plugin-fs');
+    const path = await save({ defaultPath: defaultName, filters: [{ name: filterName, extensions: [ext] }] });
+    if (!path) return null;
+    if (typeof data === 'string') await writeTextFile(path, data); else await writeFile(path, data);
+    return baseName(path);
+  }
+  const url = URL.createObjectURL(new Blob([data], { type: mime })), a = document.createElement('a');
+  a.href = url; a.download = defaultName; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return defaultName;
+}
 /** PDF export. */
 export async function savePdfBlob(blob, title) {
   const { save } = await import('@tauri-apps/plugin-dialog');
@@ -332,10 +373,9 @@ export async function saveTemplateFile(data, suggested) {
   const json = JSON.stringify({ app: 'matekos-doksi-sablon', v: 1, ...data });
   if (isTauri()) {
     const { save } = await import('@tauri-apps/plugin-dialog');
-    const { writeTextFile } = await import('@tauri-apps/plugin-fs');
     const path = await save({ defaultPath: safeName(suggested) + '.mdsab', filters: [{ name: 'Matekos Doksi Sablon', extensions: ['mdsab'] }] });
     if (!path) return null;
-    await writeTextFile(path, json);
+    await writeTextSafely(path, json);
     lastTplPath = path;
     return baseName(path);
   }

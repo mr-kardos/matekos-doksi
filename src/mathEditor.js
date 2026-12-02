@@ -85,6 +85,16 @@ const CATS = [
     ['⊥', '\\perp', 'Merőleges'], ['∥', '\\parallel', 'Párhuzamos'], ['△', '\\triangle', 'Háromszög'], ['≅', '\\cong', 'Egybevágó'], ['∼', '\\sim', 'Hasonló'], ['AB⌒', '\\overset{\\frown}{#0}', 'Ív'],
     ['(x;y)', '\\left(#?;#?\\right)', 'Pont / koordináták'], ['<span class="col">x<br>y</span>', '\\begin{pmatrix}#?\\\\#?\\end{pmatrix}', 'Oszlopvektor'], ['d(P;e)', 'd\\left(#?;#?\\right)', 'Távolság'], ['×', '\\times', 'Vektoriális szorzat'], ['·', '\\cdot', 'Skaláris szorzat']
   ]],
+  ['Többsoros', [
+    ['<span class="col">a = b<br>c = d</span>', '\\begin{aligned}#?&=#?\\\\#?&=#?\\end{aligned}', 'Egyenletek egymás alatt, az = jelek egy oszlopban (2 sor) – új sor: Shift+Enter'],
+    ['<span class="col">a = b<br>c = d<br>e = f</span>', '\\begin{aligned}#?&=#?\\\\#?&=#?\\\\#?&=#?\\end{aligned}', 'Egyenletek egymás alatt, az = jelek egy oszlopban (3 sor)'],
+    ['<span class="col">x = …<br>&nbsp;&nbsp;= …</span>', '\\begin{aligned}#?&=#?\\\\&=#?\\\\&=#?\\end{aligned}', 'Átalakítás lépésenként (az = jelek egymás alatt)'],
+    ['{ = 2', '\\left\\{\\begin{aligned}#?&=#?\\\\#?&=#?\\end{aligned}\\right.', 'Egyenletrendszer, az = jelek egymás alatt (2 egyenlet)'],
+    ['{ = 3', '\\left\\{\\begin{aligned}#?&=#?\\\\#?&=#?\\\\#?&=#?\\end{aligned}\\right.', 'Egyenletrendszer, az = jelek egymás alatt (3 egyenlet)'],
+    ['{ 2 egyenlet', '\\begin{cases}#?\\\\#?\\end{cases}', 'Egyenletrendszer (2)'], ['{ 3 egyenlet', '\\begin{cases}#?\\\\#?\\\\#?\\end{cases}', 'Egyenletrendszer (3)'],
+    ['<span class="col">a<br>b</span>', '\\begin{gathered}#?\\\\#?\\end{gathered}', 'Sorok középre igazítva egymás alatt'],
+    ['⇔ sor', '\\begin{aligned}#?&\\iff #?\\\\&\\iff #?\\end{aligned}', 'Ekvivalens átalakítások (⇔ jelek egymás alatt)']
+  ]],
   ['Mátrix', [
     ['(2×2)', '\\begin{pmatrix}#?&#?\\\\#?&#?\\end{pmatrix}', 'Mátrix 2×2'], ['(3×3)', '\\begin{pmatrix}#?&#?&#?\\\\#?&#?&#?\\\\#?&#?&#?\\end{pmatrix}', 'Mátrix 3×3'],
     ['[2×2]', '\\begin{bmatrix}#?&#?\\\\#?&#?\\end{bmatrix}', 'Mátrix szögletes zárójellel'], ['|2×2|', '\\begin{vmatrix}#?&#?\\\\#?&#?\\end{vmatrix}', 'Determináns 2×2'], ['|3×3|', '\\begin{vmatrix}#?&#?&#?\\\\#?&#?&#?\\\\#?&#?&#?\\end{vmatrix}', 'Determináns 3×3'],
@@ -123,6 +133,35 @@ function insert(tpl) {
   mf.executeCommand(['insert', tpl, { selectionMode: 'placeholder', focus: true, format: 'latex' }]);
   syncFromField();
 }
+/** Shift+Enter: a new row – inside an equation system / aligned rows / matrix right after the current row; in a
+ *  one-line formula the formula becomes the first of two rows aligned at their "=" signs. */
+function newRow() {
+  const before = mf.value, env = /\\end\{([a-zA-Z]*matrix|aligned|gathered|cases|array)\}(?![\s\S]*\\end\{)/.exec(before);
+  // the cursor in the new row's first box: from the end, back over the boxes of the new (last) row
+  const intoRow = boxes => { mf.executeCommand('moveToMathfieldEnd'); for (let i = 0; i < boxes; i++) mf.executeCommand('moveToPreviousPlaceholder'); };
+  const done = () => { mf.focus(); syncFromField(); fitSoon(); };
+  if (env) {
+    // inside the rows: MathLive adds one after the current row
+    const inside = mf.position < mf.lastOffset;
+    if (inside) {
+      mf.executeCommand('addRowAfter');
+      if (mf.value !== before && !(/\\displaylines/.test(mf.value) && !/\\displaylines/.test(before))) return done();
+      mf.value = before;
+    }
+    // the cursor after the block (or MathLive could not): a new last row, shaped like the rows above
+    const name = env[1], at = env.index, lastRow = before.slice(0, at).split('\\\\').pop();
+    const cols = (lastRow.match(/&/g) || []).length + 1;
+    const row = name === 'aligned' ? (cols > 1 ? ['\\placeholder{}', '=\\placeholder{}', ...Array(cols - 2).fill('\\placeholder{}')].join('&') : '\\placeholder{}')
+      : Array(cols).fill('\\placeholder{}').join('&');
+    mf.value = before.slice(0, at) + '\\\\' + row + before.slice(at);
+    intoRow(cols); return done();
+  }
+  // one line so far: it becomes the first of two rows, aligned at the "=" sign
+  const t = before.trim();
+  const first = /=/.test(t) && !/&/.test(t) ? t.replace('=', '&=') : t + '&';
+  mf.value = `\\begin{aligned}${first}\\\\\\placeholder{}&=\\placeholder{}\\end{aligned}`;
+  intoRow(2); done();
+}
 function cleanTex() { return (mf.getValue('latex-without-placeholders') || '').trim(); }
 function syncFromField() {
   if (document.activeElement !== texBox) texBox.value = mf.value;
@@ -155,7 +194,7 @@ const fitSoon = () => { clearTimeout(fitT); fitT = setTimeout(() => { fitField()
 function build() {
   dlg = document.getElementById('mathDlg');
   dlg.innerHTML = `
-    <div class="md-head" id="mdHead"><b>Képletszerkesztő</b><span class="phint">Építsd fel gombokkal vagy gépeléssel · Enter vagy Ctrl+M: kész · Esc: bezár · Ctrl+H: kitevő · Ctrl+L: index</span><button class="md-x" id="mdX" aria-label="Bezárás">×</button></div>
+    <div class="md-head" id="mdHead"><b>Képletszerkesztő</b><span class="phint">Építsd fel gombokkal vagy gépeléssel · Enter vagy Ctrl+M: kész · Shift+Enter: új sor · Esc: bezár · Ctrl+H: kitevő · Ctrl+L: index</span><button class="md-x" id="mdX" aria-label="Bezárás">×</button></div>
     <div class="mk-tabs" id="mkTabs"><button data-c="fav" class="on fav">★ Kedvencek</button>${CATS.map((c, i) => `<button data-c="${i}">${c[0]}</button>`).join('')}</div>
     <div class="mk-favbar" id="mkFavBar" hidden><span>Kattints a gombokra (bármelyik lapon), amelyeket a Kedvencek közé szeretnél – a pirosak lesznek ott. Újra kattintva kikerülnek.</span><button class="btn primary" id="mkFavDone">Kész</button></div>
     <div class="mk-row mk-pal" id="mkPal"></div>
@@ -181,6 +220,7 @@ function build() {
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), altGr = e.getModifierState && e.getModifierState('AltGraph');
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.key === 'Enter' && !e.shiftKey) { stop(); apply(); return; }
+    if (e.key === 'Enter' && e.shiftKey) { stop(); newRow(); return; }
     if (e.key === 'Escape') { stop(); close(); return; }
     if (mod && !e.altKey && k === 'm') { stop(); apply(); return; }
     if (mod && !e.altKey && k === 'h') { stop(); mf.executeCommand('moveToSuperscript'); return; }

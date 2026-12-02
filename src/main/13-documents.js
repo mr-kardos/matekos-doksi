@@ -4,14 +4,21 @@
 /* ------------------------------------------------------------------ */
 let dirty = false, sessionOpen = false, autoT = 0;
 let editedNow = false;               // was the document changed in this session? (a draft that only came back is not)
+let autoFailed = false;               // the last automatic save did not succeed: shown until one does
 function setStatus(t) {
   const f = currentFileName(), st = $('#status');
+  if (!t && autoFailed) {
+    st.className = 'status warn'; st.textContent = 'Az automatikus mentés nem sikerült';
+    st.title = 'A munkád most nincs biztonsági mentésben. Mentsd el a dokumentumot (Ctrl/⌘+S), vagy szabadíts fel helyet a lemezen.';
+    return;
+  }
   st.className = 'status ' + (t ? 'msg' : dirty || !f ? 'unsaved' : 'saved');
   st.textContent = t || (dirty ? 'Nem mentett' : f ? 'Mentve' : 'Még nincs mentve');
   st.title = f ? 'A dokumentum fájlja: ' + f : 'A dokumentum még nincs fájlba mentve';
 }
 function flash(t) { setStatus(t); toast(t); clearTimeout(flash._t); flash._t = setTimeout(() => setStatus(), 2600); }
-function markDirty() { editedNow = true; if (!dirty) { dirty = true; setStatus(); } }
+let editSeq = 0;                      // counts the changes (a save knows whether something changed while it ran)
+function markDirty() { editedNow = true; editSeq++; if (!dirty) { dirty = true; setStatus(); } }
 /** May this window's document be replaced by another one? Unsaved work made in this session asks first; a draft that
  *  only came back from the last session (and was not touched) is put aside as a recoverable draft instead. */
 async function okToReplace(msg, yes) {
@@ -21,22 +28,55 @@ async function okToReplace(msg, yes) {
   return confirmBox(msg, yes);
 }
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2800); }
-function confirmBox(msg, yes = 'Igen') {
-  return new Promise(res => {
-    const box = $('#cfm'); $('#cfmMsg').textContent = msg; $('#cfmYes').textContent = yes; box.hidden = false; $('#cfmYes').focus();
-    const done = v => { box.hidden = true; removeEventListener('keydown', key, true); $('#cfmYes').onclick = $('#cfmNo').onclick = null; res(v); };
-    const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); } };
+/* The app's own questions (one box, #cfm). Enter presses the button that has the focus (as everywhere in Windows
+   and macOS) – it starts on the safe choice, so a quick Enter never throws work away; Esc is the safe choice too.
+   Tab stays inside the box. A question asked while another one is open waits for it (they never share the box). */
+let dialogChain = Promise.resolve();
+function dialogBox(msg, buttons, focusValue, escValue) {
+  const run = () => new Promise(res => {
+    const box = $('#cfm'), row = box.querySelector('.cfm-btns'), keep = [...row.children];
+    keep.forEach(b => { b.hidden = true; });
+    const made = buttons.map(b => { const el = document.createElement('button'); el.className = 'btn' + (b.cls ? ' ' + b.cls : ''); el.textContent = b.label; el.onclick = () => done(b.value); row.appendChild(el); return el; });
+    $('#cfmMsg').textContent = msg; box.hidden = false;
+    const back = document.activeElement;
+    (made[buttons.findIndex(b => b.value === focusValue)] || made[0]).focus();
+    function done(v) {
+      box.hidden = true; removeEventListener('keydown', key, true); made.forEach(b => b.remove()); keep.forEach(b => { b.hidden = false; });
+      try { back && back.focus && back.focus({ preventScroll: true }); } catch (e) { /* gone */ }
+      res(v);
+    }
+    function key(e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(escValue); return; }
+      if (e.key === 'Tab') {                                           // focus stays in the box
+        e.preventDefault(); e.stopPropagation();
+        const i = made.indexOf(document.activeElement), n = made.length;
+        made[((i < 0 ? 0 : i) + (e.shiftKey ? n - 1 : 1)) % n].focus(); return;
+      }
+      if (e.key === 'Enter') {                                         // the focused button
+        e.preventDefault(); e.stopPropagation();
+        const f = made.indexOf(document.activeElement);
+        done(f >= 0 ? buttons[f].value : focusValue); return;
+      }
+      if (!box.contains(e.target)) { e.stopPropagation(); }             // no typing into the document behind it
+    }
     addEventListener('keydown', key, true);
-    $('#cfmYes').onclick = () => done(true); $('#cfmNo').onclick = () => done(false);
   });
+  const p = dialogChain.then(run, run); dialogChain = p.catch(() => {});
+  return p;
 }
+function confirmBox(msg, yes = 'Igen') {
+  return dialogBox(msg, [{ label: 'Mégse', value: false }, { label: yes, value: true, cls: 'danger' }], false, false);
+}
+function alertBox(msg) { return dialogBox(msg, [{ label: 'Rendben', value: true, cls: 'primary' }], true, true); }
 const docTitle = () => $('#docTitle').value.trim() || 'Névtelen dokumentum';
 function docData() { return { title: docTitle(), tpl, doc: editor.getJSON(), colors: docColors, ...(customTpl ? { customTpl } : {}), ...(docComments.length ? { comments: docComments } : {}), ...(docToc ? { toc: docToc } : {}) }; }
 const autoValue = () => ({ ...docData(), path: getCurrentPath(), dirty });
 function saveSoon() { clearTimeout(autoT); autoT = setTimeout(saveLocal, 900); }
 async function saveLocal() {
-  if (await autosave(autoValue())) return;
-  setStatus('Az automatikus mentés nem sikerült');
+  const ok = await autosave(autoValue());
+  if (ok) { if (autoFailed) { autoFailed = false; setStatus(); } return; }
+  if (!autoFailed) toast('Az automatikus mentés nem sikerült – mentsd el a dokumentumot!');
+  autoFailed = true; setStatus();
 }
 /** The title box always shows the document's file name (after Save as, opening, renaming). */
 function titleFromFile() { const f = currentFileName(); if (f) $('#docTitle').value = titleOfFile(f); }
@@ -63,11 +103,26 @@ $('#docTitle').addEventListener('keydown', e => {
   e.target.blur();                                      // a changed name fires "change" -> renameFromTitle
   if (!changed && titleEnter) { titleEnter = false; doSave(false); }
 });
+/* A document file is checked before anything of the open document is replaced: content this version does not know
+   (a newer version's file, a damaged one) is refused instead of opening as an empty page that could then be saved
+   over the real file. Colours and comment ids are kept only in their own simple form (they end up in the page). */
+const COLOR_OK = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+%?\s*)?\)|[a-z]{3,20})$/i;
+const cleanColors = l => (Array.isArray(l) ? l : []).filter(c => typeof c === 'string' && COLOR_OK.test(c.trim())).map(c => c.trim()).slice(0, 64);
+const cleanComments = l => (Array.isArray(l) ? l : []).filter(c => c && typeof c === 'object' && typeof c.id === 'string' && /^[\w-]{1,64}$/.test(c.id))
+  .map(c => ({ ...c, text: String(c.text ?? ''), by: c.by == null ? c.by : String(c.by), replies: Array.isArray(c.replies) ? c.replies.filter(r => r && typeof r === 'object').map(r => ({ ...r, text: String(r.text ?? ''), by: r.by == null ? r.by : String(r.by) })) : [] }));
+function checkDocument(d) {
+  if (!d || typeof d !== 'object') throw new DocumentError('A fájl nem tartalmaz dokumentumot.');
+  if (d.doc) {
+    try { editor.schema.nodeFromJSON(d.doc).check(); }
+    catch (e) { throw new DocumentError('A dokumentum olyan részt tartalmaz, amit ez a programváltozat nem ismer (újabb változat készítette, vagy a fájl sérült). Frissítsd a programot.'); }
+  } else if (typeof d.html !== 'string') throw new DocumentError('A fájl nem tartalmaz dokumentumot.');
+}
 function loadData(d) {
+  checkDocument(d);                                   // throws – and then nothing has changed
   tpl = normalizeTpl(d.tpl || {});
-  docColors = Array.isArray(d.colors) ? d.colors : []; refreshPickers();
+  docColors = cleanColors(d.colors); refreshPickers();
   customTpl = d.customTpl && d.customTpl.tpl ? d.customTpl : null;
-  docComments = Array.isArray(d.comments) ? d.comments : [];
+  docComments = cleanComments(d.comments);
   docToc = d.toc && typeof d.toc === 'object' ? d.toc : (d.tpl && d.tpl.toc) || null;     // 1.2.0 kept it in the template
   $('#docTitle').value = d.title || 'Névtelen dokumentum';
   if (d.doc) editor.commands.setContent(d.doc, { emitUpdate: false });
@@ -291,11 +346,12 @@ async function makePdf() {
 async function doSave(saveAs) {
   closePops();
   if (isMathEditorOpen()) applyMathEditor();
+  const seq = editSeq;                  // changes made while the save dialog is open are not in this save
   try {
     const msg = await saveDocument(docData(), saveAs);
-    if (msg === 'Mentve') { titleFromFile(); dirty = false; saveSoon(); setStatus(); }
+    if (msg === 'Mentve') { titleFromFile(); dirty = editSeq !== seq; saveSoon(); setStatus(); }
     else flash(msg);
-  } catch (e) { flash('A mentés nem sikerült: ' + (e && e.message || e)); }
+  } catch (e) { alertBox('A mentés nem sikerült: ' + (e && e.message || e)); setStatus(); }
 }
 /** Formulas with a TeX error are left out of the PDF: say so first (Mégse: the first one is shown). */
 async function brokenFormulasOk() {
@@ -328,7 +384,9 @@ async function doPrint() {
 }
 function openedDocument(r) {
   if (!r) return false;
-  if (r.error) { toast('Ez a fájl nem Matekos Doksi dokumentum.'); return false; }
+  const refuse = e => { alertBox(e instanceof DocumentError ? e.message : 'Ez a fájl nem Matekos Doksi dokumentum.'); return false; };
+  if (r.error) return refuse(r.error);
+  try { checkDocument(r.data); } catch (e) { return refuse(e); }        // before anything of the open document changes
   setCurrentPath(r.path && /\.mdoksi$/i.test(r.path) ? r.path : null);
   loadData(r.data);
   $('#docTitle').value = titleOfFile(r.name) || r.data.title || 'Névtelen dokumentum';   // the file's own name
@@ -385,30 +443,38 @@ async function doImportDocx() {
   busy('Word-dokumentum importálása…');
   try {
     const r = await importDocx(picked.buf);
-    // the document gets the selected template: its page, fonts, sizes and paragraph styles
+    // the document gets the selected template (fonts, sizes, paragraph styles) – with the Word file's paper size
+    // (always upright) and margins, so the lines and pages break as in Word
     setCurrentPath(null);
     $('#docTitle').value = picked.name.replace(/\.docx$/i, '');
     editor.commands.setContent(r.doc, { emitUpdate: false });
+    if (r.page) {
+      const clampM = v => Math.max(5, Math.min(60, Math.round(+v || 25)));
+      tpl.page = r.page.page; tpl.pageW = r.page.pageW; tpl.pageH = r.page.pageH;
+      if (r.page.margins) {
+        const m = r.page.margins; tpl.margins = { top: clampM(m.top), bottom: clampM(m.bottom), left: clampM(m.left), right: clampM(m.right) };
+        tpl.hfLeft = tpl.margins.left + (+tpl.gutter || 0); tpl.hfRight = tpl.margins.right;      // the header lines up with the text
+      }
+    }
     fillPanel(); applyTpl(true); resetTplHistory();
     dirty = true; editedNow = true; sessionOpen = true; setStatus(); saveSoon(); showHome(false);
     busy('');
     const rp = r.report, lines = [`${rp.paragraphs} bekezdés`];
     if (rp.mathtype) lines.push(`${rp.mathtype} MathType-képlet TeX-ként`);
     if (rp.omml) lines.push(`${rp.omml} Word-képlet TeX-ként`);
+    if (rp.images) lines.push(`${rp.images} kép`);
     if (rp.tables) lines.push(`${rp.tables} táblázat`);
     if (rp.columns) lines.push(`${rp.columns} hasábos rész (keret nélküli táblázatként)`);
     let msg = 'Importálva: ' + lines.join(', ') + '.';
-    if (rp.mathtypeFailed) msg += ` ${rp.mathtypeFailed} képletet nem sikerült beolvasni – ezek helyén piros „[képlet]” jelzés áll.`;
-    if (rp.objects) msg += ` ${rp.objects} kép, ábra vagy más objektum nem került át (csak a szöveg, a képletek és a táblázatok).`;
+    if (rp.mathtypeFailed) msg += ` ${rp.mathtypeFailed} MathType-képletet nem sikerült beolvasni – a helyükön piros „⚠ MathType-képlet” jelzés áll.`;
+    if (rp.imagesPlaced) msg += ` ${rp.imagesPlaced} kép kimaradt, mert az oldalon szabadon volt elhelyezve (nem egy bekezdéshez kötve), így a helye nem lenne ugyanaz.`;
+    if (rp.imagesFormat) msg += ` ${rp.imagesFormat} kép kimaradt, mert a formátuma (pl. EMF/WMF) nem jeleníthető meg.`;
+    if (rp.shapes) msg += ` ${rp.shapes} szövegdoboz, alakzat vagy diagram kimaradt (a Word nem tárol róluk képet).`;
+    if (rp.objects) msg += ` ${rp.objects} egyéb objektum kimaradt.`;
+    if (rp.symbolsUnknown) msg += ` ${rp.symbolsUnknown} ismeretlen szimbólum helyén „?” áll.`;
     if (rp.skipped.length) msg += ' Kimaradt: ' + rp.skipped.join(', ') + '.';
-    await infoBox(msg + ' A dokumentum még nincs elmentve.');
+    await alertBox(msg + ' A dokumentum még nincs elmentve.');
   } catch (e) { busy(''); toast('Az importálás nem sikerült: ' + (e && e.message || e)); }
-}
-function infoBox(msg) {
-  return new Promise(res => {
-    const box = $('#cfm'); $('#cfmMsg').textContent = msg; $('#cfmYes').textContent = 'Rendben'; $('#cfmNo').hidden = true; box.hidden = false; $('#cfmYes').focus();
-    $('#cfmYes').onclick = () => { box.hidden = true; $('#cfmNo').hidden = false; $('#cfmYes').onclick = null; res(); };
-  });
 }
 /* top bar menus */
 $('#bSave').addEventListener('click', () => doSave(false));
@@ -429,7 +495,7 @@ $('#fImportMd').addEventListener('click', async () => {
     $('#docTitle').value = picked.name.replace(/\.(md|markdown|txt)$/i, '');
     editor.commands.setContent(r.doc, { emitUpdate: false });
     fillPanel(); applyTpl(true); resetTplHistory(); dirty = true; editedNow = true; sessionOpen = true; setStatus(); saveSoon(); showHome(false);
-    await infoBox(`Importálva: ${r.report.formulas} képlet, ${r.report.tables} táblázat.${r.report.images ? ` ${r.report.images} kép kimaradt.` : ''} A dokumentum még nincs elmentve.`);
+    await alertBox(`Importálva: ${r.report.formulas} képlet, ${r.report.tables} táblázat.${r.report.images ? ` ${r.report.images} kép kimaradt.` : ''} A dokumentum még nincs elmentve.`);
   } catch (e) { toast('Az importálás nem sikerült: ' + (e && e.message || e)); }
 });
 $('#expMd').addEventListener('click', async () => {
@@ -439,6 +505,64 @@ $('#expMd').addEventListener('click', async () => {
     toast(await saveMarkdown(r.md, docTitle()) + (r.report.images ? ` (${r.report.images} kép kimaradt)` : ''));
   } catch (e) { toast('A Markdown-export nem sikerült: ' + (e && e.message || e)); }
 });
+/* LaTeX: a .tex file – or, with pictures, a .zip with the .tex and an images folder (as Overleaf takes it) */
+$('#expTex').addEventListener('click', async () => {
+  closePops();
+  try {
+    const r = exportLatex(editor.getJSON(), docTitle(), tpl), base = safeName(docTitle());
+    let name;
+    if (r.files.length) {
+      const { default: JSZip } = await import('jszip');
+      const z = new JSZip(); z.file(base + '.tex', r.tex);
+      for (const f of r.files) z.file(f.name, f.base64, { base64: true });
+      name = await saveFileAs(await z.generateAsync({ type: 'uint8array' }), base + '.zip', 'LaTeX (képekkel, ZIP)', 'zip', 'application/zip');
+    } else name = await saveFileAs(r.tex, base + '.tex', 'LaTeX', 'tex', 'application/x-tex');
+    if (!name) return;
+    toast('LaTeX elmentve: ' + name + (r.report.imagesSkipped ? ` (${r.report.imagesSkipped} kép formátuma miatt kimaradt)` : ''));
+  } catch (e) { toast('A LaTeX-export nem sikerült: ' + (e && e.message || e)); }
+});
+/* one formula as a picture: SVG (sharp at any size – Word, PowerPoint, Inkscape), PNG (anything), or copied as PNG */
+function formulaSVG(mathEl) {
+  const sv = mathEl && [...mathEl.querySelectorAll('svg')].find(s => !s.parentElement.closest('svg'));
+  if (!sv) return null;
+  const r = sv.getBoundingClientRect(), k = 1 / (scale || 1), wPx = r.width * k, hPx = r.height * k;
+  const col = getComputedStyle(mathEl).color || '#000';
+  const cl = sv.cloneNode(true);
+  cl.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); cl.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+  cl.removeAttribute('style'); cl.setAttribute('width', (wPx * 0.75).toFixed(2) + 'pt'); cl.setAttribute('height', (hPx * 0.75).toFixed(2) + 'pt');
+  for (const e of [cl, ...cl.querySelectorAll('*')]) {
+    if (e.getAttribute('fill') === 'currentColor') e.setAttribute('fill', col);
+    if (e.getAttribute('stroke') === 'currentColor') e.setAttribute('stroke', col);
+  }
+  if (!cl.getAttribute('fill')) cl.setAttribute('fill', col);
+  return { svg: new XMLSerializer().serializeToString(cl), wPx, hPx };
+}
+async function formulaPNG(mathEl, zoom = 4) {
+  const f = formulaSVG(mathEl); if (!f) return null;
+  const url = URL.createObjectURL(new Blob([f.svg], { type: 'image/svg+xml' }));
+  try {
+    const im = new Image(); im.decoding = 'sync';
+    await new Promise((ok, err) => { im.onload = ok; im.onerror = err; im.src = url; });
+    const c = document.createElement('canvas'); c.width = Math.ceil(f.wPx * zoom); c.height = Math.ceil(f.hPx * zoom);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    return await new Promise(res => c.toBlob(res, 'image/png'));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function saveFormulaImage(mathEl, kind) {
+  try {
+    let name;
+    if (kind === 'svg') { const f = formulaSVG(mathEl); if (!f) return; name = await saveFileAs(f.svg, 'keplet.svg', 'SVG-kép', 'svg', 'image/svg+xml'); }
+    else { const b = await formulaPNG(mathEl); if (!b) return; name = await saveFileAs(new Uint8Array(await b.arrayBuffer()), 'keplet.png', 'PNG-kép', 'png', 'image/png'); }
+    if (name) toast('A képlet elmentve képként: ' + name);
+  } catch (e) { toast('A képlet nem menthető képként: ' + (e && e.message || e)); }
+}
+async function copyFormulaImage(mathEl) {
+  try {
+    const b = await formulaPNG(mathEl);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]);
+    toast('A képlet képként a vágólapon – beilleszthető pl. Wordbe vagy PowerPointba');
+  } catch (e) { toast('A képlet nem másolható képként (' + (e && e.message || e) + '). Mentsd el PNG-ként.'); }
+}
 /* light / dark mode (Fájl menu); dark is the default */
 function themeLabel() { const dark = document.documentElement.dataset.theme !== 'light'; $('#fTheme').innerHTML = `<span class="cico">${svg(dark ? 'sun' : 'moon')}</span><span class="clbl">${dark ? 'Világos mód' : 'Sötét mód'}</span>`; }
 $('#fTheme').addEventListener('click', () => {
@@ -540,7 +664,15 @@ async function openRecent(path) {
   if (!await okToReplace('A nem mentett módosítások elvesznek. Megnyitsz egy másik dokumentumot?', 'Megnyitás')) return;
   let r = null;
   try { r = await openPathFile(path); }
-  catch (e) { forgetRecent(path); renderHomeLists(); toast(`A(z) „${path.split(/[\\/]/).pop()}” fájl már nincs a korábbi helyén.`); return; }
+  catch (e) {
+    const name = path.split(/[\\/]/).pop(), st = await fileState(path);
+    if (st === false) { forgetRecent(path); renderHomeLists(); toast(`A(z) „${name}” fájl már nincs a korábbi helyén.`); return; }
+    if (st === null) {
+      // the app may not reach it any more (e.g. a file from before an update): pointing at it once gives access again
+      const p = await reopenWithDialog(path); if (!p) return;
+      try { r = await openPathFile(p); } catch (e2) { toast('A fájl nem nyitható meg: ' + (e2 && e2.message || e2)); return; }
+    } else { toast(`A(z) „${name}” most nem nyitható meg (${e && e.message || e}). Próbáld újra később.`); return; }     // e.g. a network drive away for a moment
+  }
   openedDocument(r);
 }
 /** Home screen: continue an unsaved document of a window that is no longer running. */
@@ -571,7 +703,8 @@ async function runUpdateCheck(url) {
   $('#updMsg').innerHTML = esc(u.message || '').replace(/\n/g, '<br>');
   $('#updBox').hidden = false;
   $('#updLater').onclick = () => { $('#updBox').hidden = true; };
-  $('#updGo').onclick = () => { $('#updBox').hidden = true; if (u.url) openLink(u.url); };
+  // the notice may only lead to this project's own pages (a changed update.json must not send anyone elsewhere)
+  $('#updGo').onclick = () => { $('#updBox').hidden = true; openLink(/^https:\/\/github\.com\/mr-kardos\/matekos-doksi(\/|$)/.test(u.url || '') ? u.url : 'https://github.com/mr-kardos/matekos-doksi/releases'); };
   return true;
 }
 setTimeout(() => runUpdateCheck(), 2500);
@@ -594,15 +727,8 @@ document.addEventListener('keydown', e => {
 addEventListener('resize', () => { applyZoom(); closePops(); thumbsSoon(); });
 ws.addEventListener('scroll', () => { if (openPop && openPop.id === 'popFind') return; closePops(); }, { passive: true });   // find stays open while it scrolls to the matches
 function quitBox() {
-  return new Promise(res => {
-    const box = $('#cfm'), extra = document.createElement('button');
-    extra.className = 'btn'; extra.textContent = 'Mentés és kilépés';
-    $('#cfmMsg').textContent = 'A dokumentumban nem mentett módosítások vannak. Kilépsz mentés nélkül?';
-    $('#cfmYes').textContent = 'Kilépés mentés nélkül'; $('#cfmNo').after(extra); box.hidden = false;
-    const done = v => { box.hidden = true; extra.remove(); removeEventListener('keydown', key, true); $('#cfmYes').onclick = $('#cfmNo').onclick = null; res(v); };
-    const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done('stay'); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done('save'); } };
-    addEventListener('keydown', key, true); extra.focus();
-    $('#cfmYes').onclick = () => done('quit'); $('#cfmNo').onclick = () => done('stay'); extra.onclick = () => done('save');
-  });
+  return dialogBox('A dokumentumban nem mentett módosítások vannak. Kilépsz mentés nélkül?', [
+    { label: 'Mégse', value: 'stay' }, { label: 'Mentés és kilépés', value: 'save', cls: 'primary' }, { label: 'Kilépés mentés nélkül', value: 'quit', cls: 'danger' }
+  ], 'save', 'stay');
 }
 

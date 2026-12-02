@@ -63,6 +63,8 @@ function lineBoxes(block, toY, LH) {
 
 /** styleShaded: which paragraph styles of the template have shading ({p, h1, h2, h3}); a block that has neither
  *  that nor shading of its own is passed over without asking the browser for its style (long documents). */
+/** A colour from the document, safe to put into a style (only the characters a CSS colour can have). */
+const cssColor = c => String(c || '').replace(/[^#\w(),.%\s-]/g, '');
 export function drawShadeBands(layer, editorDom, stackEl, scale, pageOf, styleShaded = null) {
   const sr = stackEl.getBoundingClientRect();
   const toY = cy => (cy - sr.top) / scale, toX = cx => (cx - sr.left) / scale;
@@ -120,10 +122,10 @@ export function drawShadeBands(layer, editorDom, stackEl, scale, pageOf, styleSh
     for (const [attr, y] of [['data-rt', toY(r.top) + pt - RULE_GAP / 2], ['data-rb', toY(r.bottom) - pb + RULE_GAP / 2]]) {
       const v = b.getAttribute(attr); if (!v) continue;
       const [w, c] = v.split(' '), px = (parseFloat(w) || 0.75) / 0.75;
-      rules.push(`<div class="rule" style="left:${L0}px;top:${y - px / 2}px;width:${W0}px;height:${px}px;background:${c || '#111111'}"></div>`);
+      rules.push(`<div class="rule" style="left:${L0}px;top:${y - px / 2}px;width:${W0}px;height:${px}px;background:${cssColor(c) || '#111111'}"></div>`);
     }
   }
-  layer.innerHTML = bands.map(b => `<div style="left:${b.left}px;top:${b.top}px;width:${b.right - b.left}px;height:${b.bottom - b.top}px;background:${b.color}"></div>`).join('') + rules.join('');
+  layer.innerHTML = bands.map(b => `<div style="left:${b.left}px;top:${b.top}px;width:${b.right - b.left}px;height:${b.bottom - b.top}px;background:${cssColor(b.color)}"></div>`).join('') + rules.join('');
 }
 
 // true when no other text block sits between a and b in the document

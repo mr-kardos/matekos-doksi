@@ -2,7 +2,7 @@
 /* The app's own right-click menu (the web view's menu is switched off) */
 /* ------------------------------------------------------------------ */
 /** The icon in front of a menu item (by its text). */
-const CTX_ICONS = [[/^Hivatkozás/, 'link'], [/^Nem törő/, 'para'], [/^Kivágás/, 'cut'], [/^Beillesztés/, 'paste'], [/^Mindent/, 'selAll'], [/^TeX-kód/, 'copy'], [/^Másolás/, 'copy'],
+const CTX_ICONS = [[/^Mentés képként/, 'image'], [/^Hivatkozás/, 'link'], [/^Nem törő/, 'para'], [/^Kivágás/, 'cut'], [/^Beillesztés/, 'paste'], [/^Mindent/, 'selAll'], [/^TeX-kód/, 'copy'], [/^Másolás/, 'copy'],
   [/^Megjegyzés/, 'comment'], [/^Bekezdés/, 'para'], [/^Tabulátor/, 'tabstop'], [/^Formátummásoló/, 'painter'], [/^Formázás törlése/, 'clear'],
   [/^Szint beljebb/, 'indent'], [/^Szint kijjebb/, 'outdent'], [/Számozás|Kezdő szám/, 'num'], [/beszúrása/, 'tblAdd'], [/^(Sor|Oszlop) törlése/, 'tblDel'],
   [/egyesítése/, 'merge'], [/^Cella kitöltése/, 'fill'], [/^Kép cseréje/, 'image'], [/^Felirat/, 'comment'], [/^A szöveg sorában/, 'inline'], [/^Külön sorban/, 'center'],
@@ -22,6 +22,9 @@ function ctxItems(e) {
     sep('Képlet');
     add('Szerkesztés…', () => mathEl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 'dupla kattintás');
     add('TeX-kód másolása', () => n && navigator.clipboard.writeText(n.attrs.tex).then(() => toast('TeX-kód a vágólapon')));
+    add('Másolás képként', () => copyFormulaImage(mathEl), 'Wordbe, PowerPointba');
+    add('Mentés képként (SVG)…', () => saveFormulaImage(mathEl, 'svg'), 'éles minden méretben');
+    add('Mentés képként (PNG)…', () => saveFormulaImage(mathEl, 'png'));
     add(n && n.attrs.wrap ? 'Egy sorban maradjon' : 'Sortörés a sor végén', () => { if (p != null) editor.view.dispatch(editor.state.tr.setNodeMarkup(p, undefined, { ...n.attrs, wrap: !n.attrs.wrap })); });
     add('Képlet törlése', () => { if (p != null) editor.view.dispatch(editor.state.tr.delete(p, p + n.nodeSize)); });
   } else if (imgEl && imgEl._kv) {
@@ -370,7 +373,7 @@ function swatches(box, colors, onPick, noneLabel) {
 function refreshPickers() {
   for (const box of pickers) {
     box.querySelector('.libwrap').hidden = !docColors.length;
-    box.querySelector('.lib').innerHTML = docColors.map(c => `<span class="libsw"><button class="sw" data-c="${c}" style="background:${c}" title="${c}"></button><button class="del" data-del="${c}" title="Törlés a dokumentum színei közül">×</button></span>`).join('');
+    box.querySelector('.lib').innerHTML = docColors.map(c => esc(c)).map(c => `<span class="libsw"><button class="sw" data-c="${c}" style="background:${c}" title="${c}"></button><button class="del" data-del="${c}" title="Törlés a dokumentum színei közül">×</button></span>`).join('');
   }
 }
 swatches($('#swText'), ['#111111', '#5d6875', '#ffffff', '#da291c', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#1f5f74', '#2e4a9e', '#7d3c98'], c => ch().setColor(c).run());

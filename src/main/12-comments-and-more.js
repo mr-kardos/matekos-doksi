@@ -40,7 +40,7 @@ function renderComments() {
   for (const b of $$('#cmtView [data-cflt]')) b.classList.toggle('on', b.dataset.cflt === cmtFilter);
   $('#cmtPrev').disabled = $('#cmtNext').disabled = !nOpen;
   const who = x => x.by ? `<span class="cav" style="--c:${avatarColor(x.by)}">${svg('user')}</span><b class="cby">${esc(x.by)}</b>` : '';
-  $('#cmtList').innerHTML = list.length ? list.map(c => `<div class="cmtcard${c.done ? ' done' : ''}${c.id === activeCmt ? ' act' : ''}" data-cid="${c.id}">
+  $('#cmtList').innerHTML = list.length ? list.map(c => `<div class="cmtcard${c.done ? ' done' : ''}${c.id === activeCmt ? ' act' : ''}" data-cid="${esc(c.id)}">
       <div class="ctop"><span class="cdate">${who(c)}${cmtDate(c.at)}</span>
         <button class="tb mini${c.done ? ' on' : ''}" data-cact="done" title="${c.done ? 'Mégsem megoldott' : 'Megoldva'}">${svg('tick')}</button>
         <button class="tb mini" data-cact="del" title="Megjegyzés törlése">${svg('xmark')}</button></div>
