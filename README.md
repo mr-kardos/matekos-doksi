@@ -1,4 +1,4 @@
-# Matekos Doksi 1.2.2
+# Matekos Doksi 1.3.0
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**
@@ -180,7 +180,7 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
 * 1.2.2: the ready-made "Feladatsor" template is the new one (`public/presets/feladatsor.mdsab`); the alignment
   button is as wide as the other buttons, with its icon in the middle.
 
-* next version (not released yet):
+* 1.3.0:
   * formulas: broken TeX is shown in red with the reason in Hungarian (and announced before a PDF); pasted LaTeX
     environments (align, gather, equation…), MathML of web pages and equations copied from Word become formulas; a
     formula copied out arrives as its TeX; the formula editor follows its formula while the text changes; a
