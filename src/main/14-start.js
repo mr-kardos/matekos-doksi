@@ -28,7 +28,7 @@
   }
   setStatus();
   loadFonts().then(() => relayout(0));
-  document.fonts && document.fonts.addEventListener && document.fonts.addEventListener('loadingdone', () => { relayout(30); if (tpl.hyphenate) { hyDone = new WeakMap(); hyphenSoon(400); } });
+  document.fonts && document.fonts.addEventListener && document.fonts.addEventListener('loadingdone', () => { invalidateListGaps(); relayout(30); if (tpl.hyphenate) { hyDone = new WeakMap(); hyphenSoon(400); } });
   mathReady.then(() => { relayout(100); if (tpl.hyphenate) { hyDone = new WeakMap(); hyphenSoon(600); } });
   // the app starts on the home screen – unless it was opened by double-clicking a document
   showHome(true);

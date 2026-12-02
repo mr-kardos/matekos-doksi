@@ -28,13 +28,17 @@ const FN = new Set(['sin', 'cos', 'tan', 'cot', 'tg', 'ctg', 'log', 'ln', 'lg', 
 const OM_UNI = { '−': '-', '·': '\\cdot ', '×': '\\times ', '÷': '\\div ', '±': '\\pm ', '∓': '\\mp ', '≤': '\\le ', '≥': '\\ge ', '≠': '\\ne ', '≈': '\\approx ', '∞': '\\infty ',
   '→': '\\to ', '⇒': '\\Rightarrow ', '⇔': '\\Leftrightarrow ', '∈': '\\in ', '∉': '\\notin ', '⊂': '\\subset ', '⊆': '\\subseteq ', '∪': '\\cup ', '∩': '\\cap ', '∅': '\\emptyset ',
   '∀': '\\forall ', '∃': '\\exists ', '∂': '\\partial ', '∇': '\\nabla ', '°': '^{\\circ}', '…': '\\ldots ', '⋯': '\\cdots ', '∙': '\\cdot ', '∠': '\\angle ', '⊥': '\\perp ', '∥': '\\parallel ',
-  '{': '\\{', '}': '\\}', '%': '\\%', '#': '\\#', '&': '\\&', '\u00a0': '~' };
+  '{': '\\{', '}': '\\}', '%': '\\%', '#': '\\#', '&': '\\&', '\u00a0': '~', '\\': '\\backslash ', '$': '\\$', '_': '\\_' };
+/** A text of an equation (Unicode symbols) -> TeX. */
+export function uniToTeX(s) { let out = ''; for (const ch of String(s || '')) out += OM_UNI[ch] ?? ch; return out; }
 const NARY = { '∑': '\\sum', '∏': '\\prod', '∐': '\\coprod', '∫': '\\int', '∬': '\\iint', '∭': '\\iiint', '∮': '\\oint', '⋃': '\\bigcup', '⋂': '\\bigcap' };
 const ACC = { '\u0302': '\\hat', '\u0303': '\\tilde', '\u0307': '\\dot', '\u0308': '\\ddot', '\u20d7': '\\vec', '\u0305': '\\overline', '\u0304': '\\bar', '\u2192': '\\vec', '\u20d6': '\\overleftarrow', '\u0301': '\\acute', '\u0300': '\\grave', '\u030c': '\\check', '\u0306': '\\breve' };
 const FENCE = c => c === '' ? '.' : ({ '{': '\\{', '}': '\\}', '⟨': '\\langle', '⟩': '\\rangle', '〈': '\\langle', '〉': '\\rangle', '‖': '\\|', '⌊': '\\lfloor', '⌋': '\\rfloor', '⌈': '\\lceil', '⌉': '\\rceil' }[c] || c);
 const prop = (el, pr, name) => val(kid(kid(el, pr), name), 'm:val');
 function omText(r) {
-  let s = kidsOf(r, 'm:t').map(t => t.textContent).join('');
+  const ts = kidsOf(r, 'm:t');
+  // Word's clipboard HTML writes the text of a run without <m:t> (directly, or in its own HTML tags)
+  let s = ts.length ? ts.map(t => t.textContent).join('') : [...r.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('');
   const plain = kid(kid(r, 'm:rPr'), 'm:nor') || prop(r, 'm:rPr', 'm:sty') === 'p' && /^[A-Za-zÀ-ž]{2,}$/.test(s) && !FN.has(s);
   if (plain && /[A-Za-zÀ-ž]/.test(s)) return `\\text{${s.replace(/[{}\\]/g, '')}}`;
   let out = '';
@@ -77,6 +81,8 @@ function om(el) {
   }
 }
 const tidy = t => t.replace(/(\d),(?=\d)/g, '$1{,}').replace(/\s{2,}/g, ' ').replace(/\{\s+/g, '{').replace(/\s+\}/g, '}').trim();
+/** A Word equation (an m:oMath / m:oMathPara element) -> TeX – for .docx files and for equations pasted from Word. */
+export function ommlToTeX(el) { return tidy(om(el)); }
 
 /* ---------- numbering (lists) ---------- */
 const NUMFMT = { decimal: 'decimal', lowerLetter: 'lower-alpha', upperLetter: 'upper-alpha', lowerRoman: 'lower-roman', upperRoman: 'upper-roman' };

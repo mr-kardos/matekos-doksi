@@ -61,13 +61,19 @@ function lineBoxes(block, toY, LH) {
   });
 }
 
-export function drawShadeBands(layer, editorDom, stackEl, scale, pageOf) {
+/** styleShaded: which paragraph styles of the template have shading ({p, h1, h2, h3}); a block that has neither
+ *  that nor shading of its own is passed over without asking the browser for its style (long documents). */
+export function drawShadeBands(layer, editorDom, stackEl, scale, pageOf, styleShaded = null) {
   const sr = stackEl.getBoundingClientRect();
   const toY = cy => (cy - sr.top) / scale, toX = cx => (cx - sr.left) / scale;
   const bands = [];
   const col = editorDom.getBoundingClientRect(), colL = toX(col.left), colR = toX(col.right);
   let cur = null, prevBlock = null;
   for (const block of editorDom.querySelectorAll('p,h1,h2,h3')) {
+    if (styleShaded && !styleShaded[block.tagName.toLowerCase()] && !block.classList.contains('shaded') && !block.querySelector('span[data-lshade]')) {
+      if ((cur || prevBlock) && !block.getBoundingClientRect().height) continue;    // a hidden holder line (lists): it does not break a band
+      cur = null; prevBlock = null; continue;
+    }
     const cs = getComputedStyle(block);
     // shading of the whole paragraph: its own (paragraph setting) or its style's
     const blockShade = block.classList.contains('shaded') ? cs.getPropertyValue('--shade').trim() : cs.getPropertyValue('--style-shade').trim();

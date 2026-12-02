@@ -2,7 +2,76 @@
 // Kept: paragraphs, headings (they take the document's own Főcím / Cím / Alcím styles), lists with their levels,
 // tables, bold, italic, underline, super- and subscript, links. Dropped: fonts, sizes, colours, spacing, pictures
 // (a copied picture file is pasted separately). Text copied inside the app is kept exactly as it is.
+import { ommlToTeX, uniToTeX } from './importDocx.js';
+
 const escH = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escA = t => escH(t).replace(/"/g, '&quot;');
+const mathSpan = (tex, display) => `<span data-tex="${escA(tex)}" data-display="${display ? 1 : 0}" data-wrap="1"></span>`;
+
+/* ---------- formulas in pasted HTML ---------- */
+const M_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+const ENT = { nbsp: ' ', lt: '&lt;', gt: '&gt;', amp: '&amp;', quot: '&quot;', apos: '&apos;' };
+/** Word puts its equations on the clipboard as OMML in a conditional comment (and a picture for other programs). */
+export function wordEquationToTeX(frag) {
+  let x = frag.replace(/<(?!\/?m:)[^>]*>/g, '');                                 // Word's own HTML tags inside the equation
+  x = x.replace(/<(m:[\w]+)([^>]*?)(\/?)>/g, (t, name, attrs, end) =>          // unquoted attribute values: quoted
+    `<${name}${attrs.replace(/(\s[\w:-]+)=([^\s"'>/]+)/g, '$1="$2"')}${end}>`);
+  x = x.replace(/&(\w+);/g, (t, n) => ENT[n] ?? t).replace(/&(?!(?:lt|gt|amp|quot|apos|#\d+|#x[\da-f]+);)/gi, '&amp;');
+  const d = new DOMParser().parseFromString(`<r xmlns:m="${M_NS}">${x}</r>`, 'application/xml');
+  if (d.getElementsByTagName('parsererror').length) return '';
+  return [...d.documentElement.children].filter(c => /^m:oMath(Para)?$/.test(c.tagName)).map(ommlToTeX).filter(Boolean).join(' \\quad ');
+}
+function wordEquations(html) {
+  return html
+    .replace(/<!--\[if gte msEquation \d+\]>([\s\S]*?)<!\[endif\]-->/gi, (t, frag) => {
+      let tex = ''; try { tex = wordEquationToTeX(frag); } catch (e) { tex = ''; }
+      return tex ? mathSpan(tex, /<m:oMathPara/i.test(frag)) : '';
+    })
+    .replace(/<!\[if !msEquation\]>[\s\S]*?<!\[endif\]>/gi, '');                // the picture of the same equation
+}
+const MML_FN = /^(sin|cos|tan|tg|cot|ctg|log|ln|lg|exp|lim|max|min|sup|inf|det|arcsin|arccos|arctan|sinh|cosh|tanh|gcd|deg|dim|ker|arg)$/;
+const MML_ACC = { '¯': '\\overline', '‾': '\\overline', '→': '\\vec', '^': '\\hat', 'ˆ': '\\hat', '~': '\\tilde', '˜': '\\tilde', '˙': '\\dot', '¨': '\\ddot', '⏞': '\\overbrace' };
+/** MathML (web pages) -> TeX: its own TeX annotation if it has one (Wikipedia, MathJax pages), otherwise converted. */
+export function mathmlToTeX(el) {
+  const ann = el.querySelector('annotation[encoding="application/x-tex"], annotation[encoding="TeX"], annotation[encoding="text/x-latex"]');
+  if (ann && ann.textContent.trim()) return ann.textContent.trim().replace(/^\\displaystyle\s*/, '').replace(/^\{\\displaystyle\s*([\s\S]*)\}$/, '$1').trim();
+  const m = e => {
+    if (!e) return '';
+    const k = [...e.children], all = () => k.map(m).join(''), txt = e.textContent.trim();
+    switch (e.localName) {
+      case 'mi': return txt.length > 1 ? (MML_FN.test(txt) ? `\\${txt} ` : `\\mathrm{${txt}}`) : uniToTeX(txt);
+      case 'mn': return txt;
+      case 'mo': return uniToTeX(txt) + (/^[a-z]{2,}$/i.test(txt) ? ' ' : '');
+      case 'mtext': return txt ? `\\text{${txt.replace(/[{}\\]/g, '')}}` : '';
+      case 'mspace': return '\\,';
+      case 'msup': return `{${m(k[0])}}^{${m(k[1])}}`;
+      case 'msub': return `{${m(k[0])}}_{${m(k[1])}}`;
+      case 'msubsup': return `{${m(k[0])}}_{${m(k[1])}}^{${m(k[2])}}`;
+      case 'mfrac': return `\\frac{${m(k[0])}}{${m(k[1])}}`;
+      case 'msqrt': return `\\sqrt{${all()}}`;
+      case 'mroot': return `\\sqrt[${m(k[1])}]{${m(k[0])}}`;
+      case 'mover': { const a = k[1] && k[1].textContent.trim(); return MML_ACC[a] ? `${MML_ACC[a]}{${m(k[0])}}` : `\\overset{${m(k[1])}}{${m(k[0])}}`; }
+      case 'munder': { const b = m(k[0]).trim(); return /^\\?lim$/.test(b) ? `\\lim_{${m(k[1])}}` : `\\underset{${m(k[1])}}{${b}}`; }
+      case 'munderover': return `${m(k[0])}_{${m(k[1])}}^{${m(k[2])}}`;
+      case 'mfenced': { const o = e.getAttribute('open') ?? '(', c = e.getAttribute('close') ?? ')', f = s => s === '{' ? '\\{' : s === '}' ? '\\}' : s || '.'; return `\\left${f(o)} ${k.map(m).join(e.getAttribute('separators') ?? ',')} \\right${f(c)}`; }
+      case 'mtable': return `\\begin{matrix}${k.map(r => [...r.children].map(m).join(' & ')).join(' \\\\ ')}\\end{matrix}`;
+      case 'mtd': case 'mtr': return all();
+      case 'annotation': case 'annotation-xml': return '';
+      case 'semantics': return m(k[0]);
+      default: return all();
+    }
+  };
+  return m(el).replace(/\s{2,}/g, ' ').trim();
+}
+
+/** Plain text: a TeX environment or a $$…$$ / \[…\] spread over several lines stays together (one formula). */
+export function joinPastedTeX(text) {
+  const one = s => s.replace(/[ \t]*\r?\n[ \t]*/g, ' ');
+  return String(text)
+    .replace(/\\begin\{([a-zA-Z]+\*?)\}[\s\S]*?\\end\{\1\}/g, one)
+    .replace(/\$\$[\s\S]+?\$\$/g, s => /\n\s*\n/.test(s) ? s : one(s))                 // never across an empty line
+    .replace(/\\\[[\s\S]+?\\\]/g, s => /\n\s*\n/.test(s) ? s : one(s));
+}
 const BLOCK = /^(P|DIV|H[1-6]|LI|BLOCKQUOTE|PRE|SECTION|ARTICLE|HEADER|FOOTER|DT|DD|TR|TD|TH)$/;
 const SKIP = /^(SCRIPT|STYLE|HEAD|TITLE|META|LINK|NOSCRIPT|IMG|PICTURE|SVG|OBJECT|IFRAME|COLGROUP|COL)$/i;
 
@@ -37,7 +106,7 @@ function wordLists(body) {
 
 export function cleanPastedHTML(html) {
   if (/data-pm-slice/.test(html)) return html;                // copied inside the app: keep it as it is
-  const d = new DOMParser().parseFromString(html, 'text/html');
+  const d = new DOMParser().parseFromString(wordEquations(html), 'text/html');
   wordLists(d.body);
   /** Blocks of `n` go to `out` (HTML strings); `buf.s` is the paragraph being collected, `buf.tag` its tag (p / h1–h3). */
   const run = (n, st, out, buf) => {
@@ -50,7 +119,11 @@ export function cleanPastedHTML(html) {
         if (st.a) t = `<a href="${st.a.replace(/"/g, '&quot;')}">${t}</a>`;
         buf.s += t; continue;
       }
-      if (c.nodeType !== 1 || SKIP.test(c.tagName)) continue;
+      if (c.nodeType !== 1) continue;
+      // formulas: Word's equations (made into formula spans above), MathML of web pages
+      if (c.hasAttribute('data-tex')) { const t = c.getAttribute('data-tex'); if (t.trim()) buf.s += mathSpan(t, c.getAttribute('data-display') === '1'); continue; }
+      if (c.localName === 'math') { let t = ''; try { t = mathmlToTeX(c); } catch (e) { t = ''; } if (t) buf.s += mathSpan(t, c.getAttribute('display') === 'block'); else buf.s += escH(c.textContent); continue; }
+      if (SKIP.test(c.tagName)) continue;
       if (c.tagName === 'BR') { flush(); continue; }
       const s2 = { ...st }, cs = c.style, fw = cs && cs.fontWeight, va = cs && cs.verticalAlign;
       if (/^(B|STRONG)$/.test(c.tagName)) s2.b = !(fw === 'normal' || (fw && +fw < 600));

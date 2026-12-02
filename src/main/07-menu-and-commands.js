@@ -49,7 +49,7 @@ function ctxItems(e) {
     }, 'Ctrl/⌘+V');
     add('Beillesztés formázás nélkül', async () => { editor.view.focus(); try { editor.view.pasteText(await navigator.clipboard.readText()); } catch (err) { toast('A beillesztéshez használd a Ctrl/⌘+Shift+V-t.'); } });
     add('Mindent kijelöl', () => { editor.view.focus(); editor.commands.selectAll(); }, 'Ctrl/⌘+A');
-    add('Nem törő szóköz', () => { editor.chain().focus().insertContent('\u00a0').run(); }, 'Ctrl/⌘+Shift+Szóköz');
+    add('Nem törő szóköz', () => { AE().chain().focus().insertContent('\u00a0').run(); }, 'Ctrl/⌘+Shift+Szóköz');
     if (editor.isActive('link')) add('Hivatkozás megnyitása', () => openLink(editor.getAttributes('link').href));
     add(editor.isActive('link') ? 'Hivatkozás szerkesztése…' : 'Hivatkozás…', () => showPop('popLink', $('[data-pop="popMore"]')), 'Ctrl/⌘+K');
     sep();
@@ -93,7 +93,7 @@ document.addEventListener('contextmenu', e => {
   if (t.closest('.spell-err')) return;                                      // misspelled word: the spelling popup
   // a right-click outside the selection moves the cursor there first
   const hit = editor.view.posAtCoords({ left: e.clientX, top: e.clientY }), sel = editor.state.selection;
-  if (hit && !t.closest('.imgw,.math') && (sel.empty || hit.pos < sel.from || hit.pos > sel.to)) editor.commands.setTextSelection(hit.pos);
+  if (hit && !t.closest('.imgw,.math') && !(hfEd && hfEd.view.dom.contains(t)) && (sel.empty || hit.pos < sel.from || hit.pos > sel.to)) editor.commands.setTextSelection(hit.pos);
   const items = ctxItems(e); ctxActions = items;
   const m = $('#ctxMenu');
   m.innerHTML = items.map((it, i) => it.sep ? (it.title ? `<div class="psep"></div><div class="ctitle">${it.title}</div>` : '<div class="psep"></div>') : `<button class="pitem" data-ci="${i}"${it.on ? '' : ' disabled'}><span class="cico">${svg(ctxIcon(it.label))}</span><span class="clbl">${it.label}</span><span class="phint">${it.hint || ''}</span></button>`).join('').replace(/^<div class="psep"><\/div>/, '');
@@ -443,14 +443,14 @@ function applyListAttrs(typeName, attrs) {
   const st = ed.state, r = listAround(st, typeName);
   if (!r) return;
   const { node, pos, a, b } = r, ordered = typeName === 'orderedList';
-  const own = ordered && 'start' in attrs ? { cont: false } : {};        // a start number set here: numbering starts again
+  const own = ordered && 'start' in attrs ? { cont: false, restart: true } : {};        // a start number set here: numbering starts again (and stays apart from the list before it)
   if (a === 0 && b === node.childCount - 1) { ed.chain().focus().updateAttributes(typeName, { ...attrs, ...own }).run(); return; }
   const items = []; node.forEach(c => items.push(c));
   const parts = [];
   if (a > 0) parts.push(node.type.create(node.attrs, items.slice(0, a)));
-  parts.push(node.type.create({ ...node.attrs, ...(ordered ? { start: 1, cont: false } : {}), ...attrs }, items.slice(a, b + 1)));
+  parts.push(node.type.create({ ...node.attrs, ...(ordered ? { start: 1, cont: false } : {}), ...attrs, ...own }, items.slice(a, b + 1)));
   // the items after it keep counting on (from the last list of their own numbering style on this level)
-  if (b < items.length - 1) parts.push(node.type.create({ ...node.attrs, ...(ordered ? { cont: true } : {}) }, items.slice(b + 1)));
+  if (b < items.length - 1) parts.push(node.type.create({ ...node.attrs, ...(ordered ? { cont: true, restart: false } : {}) }, items.slice(b + 1)));
   const tr = st.tr.replaceWith(pos, pos + node.nodeSize, parts);
   ed.view.dispatch(tr.scrollIntoView()); ed.view.focus();
 }

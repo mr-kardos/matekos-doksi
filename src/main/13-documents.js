@@ -76,11 +76,16 @@ function loadData(d) {
   resetTplHistory();
 }
 function busy(msg) { $('#busyMsg').textContent = msg || ''; $('#busy').hidden = !msg; }
+/** Wait until every formula is drawn (a formula with a TeX error stays red: nothing to wait for). */
+async function mathSettled() {
+  await mathReady;
+  for (let i = 0; i < 60 && $$('.math .mpending:not(.merr)', editor.view.dom).length; i++) await new Promise(r => setTimeout(r, 50));
+}
 async function ready() {
   await mathReady;
   await document.fonts.ready;
   // wait until every formula is drawn and layout is settled
-  for (let i = 0; i < 60 && $$('.math .mpending', editor.view.dom).length; i++) await new Promise(r => setTimeout(r, 50));
+  await mathSettled();
   editor.storage.pagination.relayoutNow();
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 }
@@ -292,13 +297,30 @@ async function doSave(saveAs) {
     else flash(msg);
   } catch (e) { flash('A mentés nem sikerült: ' + (e && e.message || e)); }
 }
+/** Formulas with a TeX error are left out of the PDF: say so first (Mégse: the first one is shown). */
+async function brokenFormulasOk() {
+  await mathSettled();
+  const bad = $$('.math .merr', editor.view.dom);
+  if (!bad.length) return true;
+  const ok = await confirmBox(bad.length === 1 ? 'Egy képlet hibás (pirossal látszik) – kimarad a PDF-ből. Folytatod?' : `${bad.length} képlet hibás (pirossal látszanak) – kimaradnak a PDF-ből. Folytatod?`, 'Folytatás');
+  if (!ok) {
+    try {
+      const pos = editor.view.posAtDOM(bad[0].closest('.math'), 0);
+      editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)).scrollIntoView()); editor.view.focus();
+    } catch (e) { bad[0].scrollIntoView({ block: 'center' }); }
+  }
+  return ok;
+}
 async function doPdf() {
-  closePops(); busy('PDF készítése…');
+  closePops();
+  if (!await brokenFormulasOk()) return;
+  busy('PDF készítése…');
   try { await updateTOC(false); const blob = await makePdf(); busy(''); flash(await savePdfBlob(blob, docTitle())); }
   catch (e) { busy(''); flash('A PDF elkészítése nem sikerült: ' + (e && e.message || e)); }
 }
 async function doPrint() {
   closePops();
+  if (!await brokenFormulasOk()) return;
   // the exact PDF opens in the system PDF viewer, which prints it at true paper size
   busy('Nyomtatás előkészítése…');
   try { await updateTOC(false); const blob = await makePdf(); busy(''); flash(await printPdfBlob(blob, docTitle())); }

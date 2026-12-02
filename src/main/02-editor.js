@@ -160,6 +160,8 @@ const editor = new Editor({
     },
     // text from other programs arrives without the look of its source (paragraphs, headings, lists, tables stay)
     transformPastedHTML: html => { try { return cleanPastedHTML(html); } catch (e) { return html; } },
+    // plain text: a TeX environment or $$…$$ written over several lines arrives as one formula
+    transformPastedText: text => { try { return joinPastedTeX(text); } catch (e) { return text; } },
     handlePaste(view, event) {
       const files = Array.from((event.clipboardData && event.clipboardData.files) || []).filter(f => f.type.startsWith('image/'));
       if (!files.length) return false;

@@ -127,7 +127,11 @@ function cleanTex() { return (mf.getValue('latex-without-placeholders') || '').t
 function syncFromField() {
   if (document.activeElement !== texBox) texBox.value = mf.value;
   const t = mf.value.replace(/\\placeholder\{\}/g, '\\square ');
-  if (t.trim()) renderInto(prev, t, false, undefined, prevLook.bold, false, prevLook.font); else prev.innerHTML = '<span class="mph">A végleges képlet itt jelenik meg – ugyanazzal a betűtípussal, mint a szövegben</span>';
+  if (t.trim()) renderInto(prev, t, false, () => {
+    // a TeX error: its reason (in Hungarian) under the red TeX
+    const bad = prev.querySelector(':scope > .merr');
+    if (bad && !prev.querySelector('.mperr')) { const w = document.createElement('div'); w.className = 'mperr'; w.textContent = bad.title; prev.appendChild(w); }
+  }, prevLook.bold, false, prevLook.font); else prev.innerHTML = '<span class="mph">A végleges képlet itt jelenik meg – ugyanazzal a betűtípussal, mint a szövegben</span>';
 }
 function markPlaceholders() {
   const root = mf.shadowRoot; if (!root) return;

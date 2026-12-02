@@ -29,7 +29,7 @@ function applyLayout(n) {
   stack.style.height = (n * g.P - GAP) + 'px';
   applyZoom();
   if (spreadOn) spreadSoon();
-  drawShadeBands($('#shadeLayer'), dom, stack, scale, y => Math.floor(y / g.P));
+  drawShadeBands($('#shadeLayer'), dom, stack, scale, y => Math.floor(y / g.P), Object.fromEntries(['p', 'h1', 'h2', 'h3'].map(k => [k, !!tpl.styles[k].shade])));
   updateOverlays();
   thumbsSoon();
   marksSoon();
@@ -337,10 +337,12 @@ function repaintMath(all) {
     const lk = lookOf(n, m), key = lk.font + '|' + lk.bold;
     if (!all && m._lk === key) return;
     m._lk = key;
-    renderInto(m, n.attrs.tex, n.attrs.display, () => relayout(60), lk.bold, n.attrs.wrap, lk.font);
+    // exactly as the formula's node view draws it: $…$ and $$…$$ formulas look and behave the same (on purpose)
+    renderInto(m, n.attrs.tex, false, () => relayout(60), lk.bold, n.attrs.wrap || n.attrs.display, lk.font);
   });
 }
 function applyTpl(rerenderMath) {
+  invalidateListGaps();                      // the list symbols may look different now: their room is measured again
   setFirstPage(tpl.startPage);
   const dom = editor.view.dom, P = tpl.styles.p;
   dom.style.fontSize = P.size + 'pt';

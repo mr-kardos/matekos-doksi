@@ -131,14 +131,15 @@ export function renderSVG(tex, display, bold, wrap, font) {
   const p = (other
     // another font: its own document and queue; if it cannot be loaded, the presentation's font is used
     ? convertIn(font, hun(tex, display, bold), display, wrap).catch(e => { console.warn('math font', font, e); return renderSVG(tex, display, bold, wrap, null); })
-      .then(r => r && r.html !== undefined ? r : r)
     : (queue = queue.then(() => mathReady).then(() => {
         const lb = window.MathJax.startup.output?.options?.linebreaks; if (lb) lb.inline = !!wrap && !display;
         return window.MathJax.tex2svgPromise(hun(tex, display, bold), { display: !!display });
       }).catch(() => null)))
     .then(node => {
       if (node && node.html !== undefined) return node;      // came back already finished (fallback above)
-      if (node.querySelector('[data-mjx-error], merror, [data-mml-node="merror"]')) return { html: node.outerHTML, error: true };
+      const bad = node.querySelector('[data-mjx-error], merror, [data-mml-node="merror"]');
+      // a TeX error: not MathJax's English yellow box – the formula's own TeX in red, with the reason in Hungarian
+      if (bad) return { html: null, error: hunTexError(bad.getAttribute('data-mjx-error') || bad.getAttribute('title') || '') };
       // bold: large brackets and braces (\left \right \big…) have no bold shape – they get a thicker outline instead
       if (bold) for (const g of node.querySelectorAll('g[data-mml-node="mo"]')) {
         const l = g.getAttribute('data-latex') || '';
@@ -149,10 +150,52 @@ export function renderSVG(tex, display, bold, wrap, font) {
     .catch(() => null)
     .then(r => { done.set(key, r); return r; });
   cache.set(key, p);
-  if (cache.size > 3000) cache.delete(cache.keys().next().value);
+  if (cache.size > 3000) { const old = cache.keys().next().value; cache.delete(old); done.delete(old); }   // both stay bounded
   return p;
 }
 export function clearMathCache() { cache.clear(); done.clear(); }
+
+/* MathJax's TeX error messages, in Hungarian (the most common ones; any other keeps MathJax's own words) */
+const HU_ERRORS = [
+  [/^Missing close brace/, 'hiányzik egy záró kapcsos zárójel: }'],
+  [/^Extra close brace or missing open brace/, 'fölösleges záró } – vagy hiányzik a nyitó {'],
+  [/^Extra open brace or missing close brace/, 'fölösleges nyitó { – vagy hiányzik a záró }'],
+  [/^Extra close brace while looking for (.*)/, 'fölösleges záró } (ezt kellett volna lezárni: $1)'],
+  [/^Missing close bracket/i, 'hiányzik egy záró szögletes zárójel: ]'],
+  [/^Undefined control sequence (.*)/, 'ismeretlen parancs: $1'],
+  [/^Unknown environment '(.*)'/, 'ismeretlen környezet: $1'],
+  [/^Missing \\end\{(.*)\}/, 'hiányzik a lezárás: \\end{$1}'],
+  [/^Extra \\left or missing \\right/, 'van \\left, de hiányzik a párja (\\right)'],
+  [/^Missing \\left or extra \\right/, 'van \\right, de hiányzik a párja (\\left)'],
+  [/^Extra \\middle/, 'a \\middle csak \\left és \\right között állhat'],
+  [/^Missing or unrecognized delimiter for (.*)/, 'hiányzó vagy ismeretlen zárójel ez után: $1'],
+  [/^Missing argument for (.*)/, 'hiányzik ennek a paramétere: $1'],
+  [/^Missing superscript or subscript argument/, 'hiányzik a kitevő vagy az alsó index (a ^ vagy a _ után)'],
+  [/^Missing open brace for superscript/, 'a kitevőt kapcsos zárójelbe kell tenni: ^{…}'],
+  [/^Missing open brace for subscript/, 'az alsó indexet kapcsos zárójelbe kell tenni: _{…}'],
+  [/^Prime causes double exponent/, 'a vessző (′) és a kitevő ütközik – tedd kapcsos zárójelbe: {f′}^2'],
+  [/^Double exponent/, 'két kitevő egymás után – tedd kapcsos zárójelbe: x^{a^b}'],
+  [/^Double subscripts/, 'két alsó index egymás után – tedd kapcsos zárójelbe: x_{a_b}'],
+  [/^Misplaced (.*)/, 'rossz helyen áll: $1'],
+  [/^Extra (.*) in row of (.*)/, 'túl sok $1 a(z) $2 egy sorában'],
+  [/^Erroneous nesting of equation structures/, 'egymásba nem ágyazható képletszerkezetek'],
+  [/^You can't use 'macro parameter character #'/, 'a # jel képletben nem használható (\\# kell)']
+];
+/** A MathJax TeX error message -> a Hungarian one (for the screen; never printed). */
+export function hunTexError(msg) {
+  msg = String(msg || '').trim();
+  for (const [re, hu] of HU_ERRORS) {
+    const m = re.exec(msg);
+    if (m) return 'Hibás képlet: ' + hu.replace(/\$(\d)/g, (x, k) => m[+k] ?? '');
+  }
+  return 'Hibás képlet' + (msg ? ': ' + msg : '');
+}
+/** The look of a formula that could not be drawn: its TeX in red; the reason in its tooltip. */
+function showBroken(el, tex, why) {
+  el.innerHTML = ''; el._html = null;
+  const c = document.createElement('span'); c.className = 'mpending merr'; c.textContent = tex;
+  c.title = why || 'Hibás képlet'; el.appendChild(c);
+}
 
 /** Fill an element with the rendered formula (keeps the old picture until the new one is ready). */
 /** TeX copied from other programs may carry invisible characters or look-alike backslashes. */
@@ -164,15 +207,15 @@ export function renderInto(el, tex, display, onDone, bold, wrap, font) {
   const key = keyOf(tex, display, bold, wrap, font);
   if (done.has(key)) {
     const r = done.get(key);
-    if (r) { if (el._html !== r.html) { el.innerHTML = r.html; el._html = r.html; } }
-    else { el.innerHTML = ''; const c = document.createElement('span'); c.className = 'mpending merr'; c.textContent = tex; el.appendChild(c); el._html = null; }
+    if (r && r.html) { if (el._html !== r.html) { el.innerHTML = r.html; el._html = r.html; } }
+    else showBroken(el, tex, r && r.error);
     onDone && onDone();
     return;
   }
   if (!el.firstChild) { const c = document.createElement('span'); c.className = 'mpending'; c.textContent = tex; el.appendChild(c); }
   renderSVG(tex, display, bold, wrap, font).then(r => {
     if (el._mj !== tok) return;
-    if (!r) { el.innerHTML = ''; const c = document.createElement('span'); c.className = 'mpending merr'; c.textContent = tex; el.appendChild(c); }
+    if (!r || !r.html) showBroken(el, tex, r && r.error);
     else { el.innerHTML = r.html; el._html = r.html; }
     onDone && onDone();
   });

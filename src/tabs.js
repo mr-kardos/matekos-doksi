@@ -54,65 +54,71 @@ function segWidthAt(tab, sp, scale) {
   if (!rects.length) return 0;
   return (Math.max(...rects.map(x => x.right)) - q.right) / scale;
 }
-/** Lay out the tabs of every block inside root. originOf(block) -> client x of the column / box start. */
-export function layoutTabs(root, scale = 1, originOf = null) {
-  const tabs = root.querySelectorAll('span.tab');
+/** Lay out the tabs of every block inside root. originOf(block) -> client x of the column / box start.
+ *  only: a set of blocks (p, h1–h3, li, td, th) – just their tabs are laid out (e.g. the paragraphs a change touched).
+ *
+ *  Speed: a tab's width depends only on its own line, so the blocks are laid out side by side in rounds – in every
+ *  round each block first reads what it needs (positions), then all the blocks write their widths together. The
+ *  browser then lays the page out once per round (about as many rounds as tabs in one paragraph), not once per tab:
+ *  with a thousand tabs that is a few hundredths of a second instead of many seconds. */
+export function layoutTabs(root, scale = 1, originOf = null, only = null) {
+  let tabs = Array.from(root.querySelectorAll('span.tab'));
+  if (only) tabs = tabs.filter(t => only.has(t.closest('p,h1,h2,h3,li,td,th')));
   if (!tabs.length) return;
   for (const t of tabs) { t.style.width = '0px'; if (t.classList.contains('wrapped')) { t.classList.remove('wrapped'); t.textContent = ''; } }
   const blocks = new Set(); for (const t of tabs) { const b = t.closest('p,h1,h2,h3,li,td,th'); if (b) blocks.add(b); }
-  for (const b of blocks) {
-    const host = originOf ? originOf(b) : null;
-    const hr = (host || root).getBoundingClientRect();
-    const x0 = hr.left, boxW = hr.width / scale;
-    const stops = stopsOf(b, boxW);
-    for (const t of b.querySelectorAll('span.tab')) {
-      if (t.closest('p,h1,h2,h3,li,td,th') !== b) continue;
-      const x = (t.getBoundingClientRect().left - x0) / scale;
-      // the first stop that really moves the text on (a right / centre stop the text already passed is skipped,
-      // so two tabs can never end at the same place)
-      const step = DEFAULT_STEP * CM, nextDefault = from => (Math.floor(from / step + 1e-6) + 1) * step;
-      let w = 0, stop = null, endPos = null, wrapStop = null, wrapSeg = 0;
-      for (const s2 of stops) {
-        if (s2.pos <= x + 0.5) continue;
-        if (s2.align === 'left') { stop = s2; w = s2.pos - x; break; }
-        const seg = segWidth(t, scale), ww = s2.align === 'right' ? s2.pos - x - seg : s2.pos - x - seg / 2;
-        if (ww > 1) { stop = s2; w = ww; break; }
-        // a right / centre stop the line's text does not leave room for: the tab and its text go on to the next
-        // line, to exactly that stop (text wrapping, not a line break of the document)
-        if (!wrapStop && s2.pos <= boxW + 0.5) { wrapStop = s2; wrapSeg = seg; }
-      }
-      if (!stop && wrapStop) {
-        wrapTab(t, wrapStop, wrapSeg, x0, scale);
-        continue;
-      }
-      if (false) {
-        t.classList.add('wrapped');
-        t.innerHTML = '<br><span class="tab-sp"></span>';
-        const sp = t.lastChild, xs = (sp.getBoundingClientRect().left - x0) / scale;
-        // the text after the tab measured on its new line (with the spacer still empty, it all starts there)
-        const segNow = segWidthAt(t, sp, scale) || wrapSeg;
-        const ww = wrapStop.align === 'right' ? wrapStop.pos - xs - segNow : wrapStop.pos - xs - segNow / 2;
-        sp.style.width = Math.max(0, ww - 0.15) + 'px';
-        t.style.width = '';
-        t.dataset.stop = String(Math.round(wrapStop.pos / CM * 100) / 100);
-        if (wrapStop.leader) t.dataset.leader = wrapStop.leader; else delete t.dataset.leader;
-        continue;
-      }
-      if (!stop) { endPos = nextDefault(x + 0.5); w = endPos - x; }
+  let jobs = [...blocks].map(b => blockTabs(b, root, scale, originOf));
+  for (let round = 0; jobs.length && round < 400; round++) {
+    const writes = [], next = [];
+    for (const j of jobs) { const r = j.next(); if (!r.done) { writes.push(r.value); next.push(j); } }   // reads
+    for (const w of writes) w();                                                                         // writes
+    jobs = next;
+  }
+}
+/** The tabs of one block, one after the other. Reads the layout; every change is yielded as a function, so that
+ *  the caller can apply the changes of all blocks together (and the next reads see them). */
+function* blockTabs(b, root, scale, originOf) {
+  const host = originOf ? originOf(b) : null;
+  const hr = (host || root).getBoundingClientRect();
+  const x0 = hr.left, boxW = hr.width / scale;
+  const stops = stopsOf(b, boxW);
+  for (const t of b.querySelectorAll('span.tab')) {
+    if (t.closest('p,h1,h2,h3,li,td,th') !== b) continue;
+    const x = (t.getBoundingClientRect().left - x0) / scale;
+    // the first stop that really moves the text on (a right / centre stop the text already passed is skipped,
+    // so two tabs can never end at the same place)
+    const step = DEFAULT_STEP * CM, nextDefault = from => (Math.floor(from / step + 1e-6) + 1) * step;
+    let w = 0, stop = null, endPos = null, wrapStop = null, wrapSeg = 0;
+    for (const s2 of stops) {
+      if (s2.pos <= x + 0.5) continue;
+      if (s2.align === 'left') { stop = s2; w = s2.pos - x; break; }
+      const seg = segWidth(t, scale), ww = s2.align === 'right' ? s2.pos - x - seg : s2.pos - x - seg / 2;
+      if (ww > 1) { stop = s2; w = ww; break; }
+      // a right / centre stop the line's text does not leave room for: the tab and its text go on to the next
+      // line, to exactly that stop (text wrapping, not a line break of the document)
+      if (!wrapStop && s2.pos <= boxW + 0.5) { wrapStop = s2; wrapSeg = seg; }
+    }
+    if (!stop && wrapStop) { yield* wrapTab(t, wrapStop, wrapSeg, x0, scale); continue; }
+    if (!stop) { endPos = nextDefault(x + 0.5); w = endPos - x; }
+    yield () => {
       t.dataset.stop = String(Math.round((stop ? stop.pos : endPos) / CM * 100) / 100);
       // a hair less than the exact width: rounding must never push the text over the margin
       t.style.width = Math.max(0, stop && stop.align !== 'left' ? w - 0.15 : w) + 'px';
       if (stop && stop.leader) t.dataset.leader = stop.leader; else delete t.dataset.leader;
-      // check: once widened, the line may break differently (e.g. the word before the tab moves back up) –
-      // if the text after a right / centre tab does not end at its stop, it goes on to the next line, to the stop
-      if (stop && stop.align !== 'left') {
-        // where the text after the tab really ends (its last character, trailing spaces left out)
-        const lastR = textEnd(t);
-        const tr = t.getBoundingClientRect();
-        const want = stop.align === 'right' ? x0 + stop.pos * scale : null;
-        const otherLine = lastR && lastR.top > tr.bottom - 2;                    // the text went on to a later line
-        const off = lastR && want != null && Math.abs(lastR.right - want) > 1.5 * scale;
-        if (otherLine || off || t.getClientRects().length > 1) { t.style.width = '0px'; wrapTab(t, stop, segWidth(t, scale), x0, scale); }
+    };
+    // check: once widened, the line may break differently (e.g. the word before the tab moves back up) –
+    // if the text after a right / centre tab does not end at its stop, it goes on to the next line, to the stop
+    if (stop && stop.align !== 'left') {
+      // where the text after the tab really ends (its last character, trailing spaces left out)
+      const lastR = textEnd(t);
+      const tr = t.getBoundingClientRect();
+      const want = stop.align === 'right' ? x0 + stop.pos * scale : null;
+      const otherLine = lastR && lastR.top > tr.bottom - 2;                    // the text went on to a later line
+      const off = lastR && want != null && Math.abs(lastR.right - want) > 1.5 * scale;
+      if (otherLine || off || t.getClientRects().length > 1) {
+        yield () => { t.style.width = '0px'; };
+        const seg = segWidth(t, scale);
+        yield* wrapTab(t, stop, seg, x0, scale);
       }
     }
   }
@@ -131,15 +137,17 @@ function textEnd(tab) {
   const rs = Array.from(r.getClientRects()).filter(q => q.width > 0.5);
   return rs.length ? rs[rs.length - 1] : null;
 }
-/** A right / centre tab whose text does not fit on the line: a line break inside the tab, then a spacer to the stop. */
-function wrapTab(t, wrapStop, wrapSeg, x0, scale) {
-  t.classList.add('wrapped');
-  t.innerHTML = '<br><span class="tab-sp"></span>';
+/** A right / centre tab whose text does not fit on the line: a line break inside the tab, then a spacer to the stop.
+ *  (A step of blockTabs: yields its changes.) */
+function* wrapTab(t, wrapStop, wrapSeg, x0, scale) {
+  yield () => { t.classList.add('wrapped'); t.innerHTML = '<br><span class="tab-sp"></span>'; };
   const sp = t.lastChild, xs = (sp.getBoundingClientRect().left - x0) / scale;
   const segNow = segWidthAt(t, sp, scale) || wrapSeg;
   const ww = wrapStop.align === 'right' ? wrapStop.pos - xs - segNow : wrapStop.pos - xs - segNow / 2;
-  sp.style.width = Math.max(0, ww - 0.15) + 'px';
-  t.style.width = '';
-  t.dataset.stop = String(Math.round(wrapStop.pos / CM * 100) / 100);
-  if (wrapStop.leader) t.dataset.leader = wrapStop.leader; else delete t.dataset.leader;
+  yield () => {
+    sp.style.width = Math.max(0, ww - 0.15) + 'px';
+    t.style.width = '';
+    t.dataset.stop = String(Math.round(wrapStop.pos / CM * 100) / 100);
+    if (wrapStop.leader) t.dataset.leader = wrapStop.leader; else delete t.dataset.leader;
+  };
 }

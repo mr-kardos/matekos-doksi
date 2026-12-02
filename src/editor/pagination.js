@@ -69,7 +69,23 @@ function lineBoxes(dom, Y, LH) {
   });
 }
 
-function measure(view, tpl, scale) {
+/** Keep-with-next of a block (headings by default, or as set on the paragraph / in its style). */
+function keepsNext(node, tpl) {
+  if (!node || !node.isTextblock) return false;
+  const sty = (tpl.styles || {})[node.type.name === 'heading' ? 'h' + node.attrs.level : 'p'];
+  return node.attrs.keepNext === true || (node.attrs.keepNext !== false && (sty ? !!sty.keepNext : node.type.name === 'heading'));
+}
+/** Where a partial layout must start for a change at `from`: the top-level block containing it – or earlier, while
+ *  the block before is kept with the next one (a heading that may have to move with it). Returns a position. */
+export function restartPos(doc, from, tpl) {
+  const kids = []; doc.forEach((n, off) => kids.push({ n, off }));
+  let i = kids.findIndex(k => k.off + k.n.nodeSize > from);
+  if (i < 0) i = kids.length - 1;
+  while (i > 0 && keepsNext(kids[i - 1].n, tpl)) i--;
+  return i <= 0 ? 0 : kids[i].off;
+}
+
+function measure(view, tpl, scale, startPos = 0) {
   const g = geometry(tpl);
   const er = view.dom.getBoundingClientRect();
   const Y = cy => (cy - er.top) / scale + g.mt;
@@ -78,6 +94,7 @@ function measure(view, tpl, scale) {
   const decos = [];
   let shift = 0, maxBottom = g.mt;
   let last = null;            // previous block (for keep-with-next)
+  let keepRun = [];           // the blocks right before the current one that are kept with the next (Cím, Alcím…)
 
   const blockSpacer = (pos, h) => decos.push(Decoration.widget(pos, () => {
     const d = document.createElement('div'); d.className = 'pg-spb'; d.style.height = h + 'px'; return d;
@@ -97,11 +114,15 @@ function measure(view, tpl, scale) {
   };
   const topOfPos = pos => { const d = view.nodeDOM(pos); return d && d.getBoundingClientRect ? Y(d.getBoundingClientRect().top) : null; };
 
-  // Push a whole block (or the keep-with-next block before it) to the next page.
+  // Push a whole block to the next page – together with the blocks before it that are kept with the next one and
+  // stand on the same page (a Cím followed by an Alcím: both go with the text under them). A heading already at
+  // the top of its page stays (moving it would only leave an empty page).
   const pushBlock = (targetPos, natTop, page) => {
-    if (last && last.keep && last.page === page && !last.atTop) {
-      const h = g.contentTop(page + 1) - (last.top + last.shiftAt);
-      if (h > 0.5) { blockSpacer(last.pos, h); shift += h; last.atTop = true; return; }
+    let first = null;
+    for (let j = keepRun.length - 1; j >= 0; j--) { const b = keepRun[j]; if (b.page !== page || b.atTop) break; first = b; }
+    if (first) {
+      const h = g.contentTop(page + 1) - (first.top + first.shiftAt);
+      if (h > 0.5) { blockSpacer(first.pos, h); shift += h; for (const b of keepRun) b.atTop = true; keepRun = []; return; }
     }
     const h = g.contentTop(page + 1) - (natTop + shift);
     if (h > 0.5) { blockSpacer(targetPos, h); shift += h; }
@@ -137,12 +158,14 @@ function measure(view, tpl, scale) {
       const t = L.top + shift, b = L.bottom + shift;
       const p = pageOf(t), cTop = g.contentTop(p), cBot = g.contentBottom(p);
       const inHeaderZone = t < cTop - 0.5;
-      const overflow = b > cBot + 0.5 && (b - t) <= contentH;
+      // a line taller than a whole page (a big picture) cannot fit anywhere: it starts at the top of a page, so it
+      // runs over as little as possible
+      const overflow = b > cBot + 0.5 && ((b - t) <= contentH || t > cTop + 1);
       if ((inHeaderZone || overflow || t >= cBot - 0.5) && pushedAt !== k) {
         let kb = k;
         if (!inHeaderZone && lines.length > 1) {
-          if (kb === 1) kb = 0;                                         // no single orphan line at the bottom
-          else if (kb === lines.length - 1 && kb >= 2) kb = kb - 1;     // no single widow line at the top
+          if (kb === lines.length - 1 && kb >= 2) kb = kb - 1;          // no single widow line at the top
+          if (kb === 1) kb = 0;                                         // no single orphan line at the bottom (also after the widow rule: a 3-line paragraph moves whole)
         }
         if (kb === 0) {
           if (inHeaderZone) { const h = cTop - (targetTop + shift); if (h > 0.5) { blockSpacer(target, h); shift += h; } }
@@ -173,9 +196,32 @@ function measure(view, tpl, scale) {
     }
     const bottom = Y(br.bottom) + shift;
     maxBottom = Math.max(maxBottom, bottom, lines[lines.length - 1].bottom + shift);
-    const sty = (tpl.styles || {})[node.type.name === 'heading' ? 'h' + node.attrs.level : 'p'];
-    const keep = node.attrs.keepNext === true || (node.attrs.keepNext !== false && (sty ? !!sty.keepNext : node.type.name === 'heading'));
+    const keep = keepsNext(node, tpl);
     last = { pos: target, top: targetTop, shiftAt: shift, page: pageOf(targetTop + shift), keep, atTop: Math.abs(targetTop + shift - g.contentTop(pageOf(targetTop + shift))) < 1 };
+    keepRun = keep ? [...keepRun, last] : [];
+  };
+
+  /* A table row that may break across pages: its cells' contents are laid out one by one, each with its own page
+     breaks inside the cell (as the text outside tables); the row grows by what its fullest cell needs. Only rows
+     without borders and fill (e.g. "Két hasáb"), so that no border or colour runs over the gap between the pages –
+     and rows taller than a whole page, which could not fit anywhere. */
+  const splittableRow = row => { let ok = true; row.forEach(c => { if (c.attrs.borderWidth !== 0 || c.attrs.background) ok = false; }); return ok; };
+  const splitRow = (row, rpos, rowBottom) => {
+    const base = shift, saved = { last, keepRun };
+    let grow = 0;
+    row.forEach((cell, coff) => {
+      const cpos = rpos + 1 + coff;
+      shift = base; last = null; keepRun = [];
+      cell.forEach((child, off) => visit(child, cpos + 1 + off, []));       // (no chain: a break never leaves the cell)
+      // the bottom of the cell's content once its own breaks are in: its last block, the padding, the added room
+      const cd = view.nodeDOM(cpos), lastKid = cell.lastChild && view.nodeDOM(cpos + cell.content.size + 1 - cell.lastChild.nodeSize);
+      if (cd && lastKid && lastKid.getBoundingClientRect) {
+        const padB = parseFloat(getComputedStyle(cd).paddingBottom) || 0;
+        grow = Math.max(grow, Y(lastKid.getBoundingClientRect().bottom) + padB + (shift - base) - rowBottom);
+      }
+    });
+    shift = base + Math.max(0, grow);
+    last = saved.last; keepRun = [];
   };
 
   const doTable = (node, pos, chain) => {
@@ -191,6 +237,12 @@ function measure(view, tpl, scale) {
       const r = tr.getBoundingClientRect();
       const t = Y(r.top) + shift, b = Y(r.bottom) + shift;
       const p = pageOf(t), cTop = g.contentTop(p), cBot = g.contentBottom(p);
+      // a row reaching over the bottom of the page that may break: it goes on to the next page inside its cells
+      if (t >= cTop - 0.5 && t < cBot - 0.5 && b > cBot + 0.5 && (splittableRow(row) || (b - t) > contentH)) {
+        splitRow(row, rpos, Y(r.bottom));
+        maxBottom = Math.max(maxBottom, Y(r.bottom) + shift);
+        return;
+      }
       if (t < cTop - 0.5 || (b > cBot + 0.5 && (b - t) <= contentH) || t >= cBot - 0.5) {
         if (i === 0) { pushBlock(target, tTop, pageOf(tTop + shift)); }
         else {
@@ -204,6 +256,7 @@ function measure(view, tpl, scale) {
     const wr = wrap.getBoundingClientRect();
     maxBottom = Math.max(maxBottom, Y(wr.bottom) + shift);
     last = { pos: target, top: tTop, shiftAt: shift, page: pageOf(tTop + shift), keep: false, atTop: true };
+    keepRun = [];
   };
 
   const visit = (node, pos, chain) => {
@@ -217,14 +270,16 @@ function measure(view, tpl, scale) {
         const h = g.contentTop(pageOf(bot - 0.5) + 1) - bot;
         if (h > 0.5 && pos + node.nodeSize < view.state.doc.content.size) { blockSpacer(pos + node.nodeSize, h); shift += h; }
         maxBottom = Math.max(maxBottom, bot);
-        last = null;
+        last = null; keepRun = [];
       }
       return;
     }
     const next = chain.concat([{ pos }]);
     node.forEach((child, off) => visit(child, pos + 1 + off, next));
   };
-  view.state.doc.forEach((child, off) => visit(child, off, []));
+  // a partial layout: the blocks before startPos keep their spacers (their DOM already stands where it belongs), so
+  // the measuring starts at startPos with the positions as they are now
+  view.state.doc.forEach((child, off) => { if (off >= startPos) visit(child, off, []); });
 
   const pages = Math.max(1, pageOf(maxBottom - 1) + 1);
   return { decos, pages };
@@ -237,18 +292,29 @@ export const Pagination = Extension.create({
   addProseMirrorPlugins() {
     const opts = this.options, storage = this.storage;
     let timer = 0, running = false;
+    // What the next round has to do. Typing only changes the text from a place on: the pages before it stay as they
+    // are (dirtyFrom: the first changed position since the last round). Anything else – zoom, template, fonts, a
+    // formula drawn, a picture moved – lays out the whole document, tabs included (full).
+    let dirtyFrom = 0, full = true;
     const run = view => {
       if (running || !view.dom.isConnected || !opts.getTpl) return;
       running = true;
       opts.beforeRun && opts.beforeRun();          // the app keeps the view where it is while the layout is redone
+      const tpl = opts.getTpl(), scale = opts.getScale() || 1;
+      const doFull = full, from = doFull ? 0 : restartPos(view.state.doc, Math.min(dirtyFrom, view.state.doc.content.size), tpl);
+      full = false; dirtyFrom = Infinity;
       try {
-        view.dispatch(view.state.tr.setMeta(pgKey, DecorationSet.empty).setMeta('addToHistory', false));
-        layoutTabs(view.dom, opts.getScale() || 1);
-        const res = measure(view, opts.getTpl(), opts.getScale() || 1);
-        view.dispatch(view.state.tr.setMeta(pgKey, DecorationSet.create(view.state.doc, res.decos)).setMeta('addToHistory', false));
+        const old = pgKey.getState(view.state);
+        // (only what starts at the restart block or later: a band of shading of the block before ends exactly there)
+        const kept = from > 0 ? old.remove(old.find(from, view.state.doc.content.size + 1).filter(d => d.from >= from)) : DecorationSet.empty;
+        view.dispatch(view.state.tr.setMeta(pgKey, kept).setMeta('addToHistory', false));
+        if (doFull) layoutTabs(view.dom, scale);   // after typing, the tab plugin has already laid out the changed lines
+        const res = measure(view, tpl, scale, from);
+        view.dispatch(view.state.tr.setMeta(pgKey, (from > 0 ? kept : DecorationSet.empty).add(view.state.doc, res.decos)).setMeta('addToHistory', false));
         storage.pages = res.pages;
         opts.onLayout && opts.onLayout(res.pages);
-      } finally { running = false; opts.afterRun && opts.afterRun(); }
+      } catch (e) { full = true; throw e; }
+      finally { running = false; opts.afterRun && opts.afterRun(); }
     };
     return [new Plugin({
       key: pgKey,
@@ -259,11 +325,19 @@ export const Pagination = Extension.create({
       props: { decorations(state) { return pgKey.getState(state); } },
       view(view) {
         const schedule = (d = 120) => { clearTimeout(timer); timer = setTimeout(() => run(view), d); };
-        storage.relayout = (d = 0) => schedule(d);
-        storage.relayoutNow = () => { clearTimeout(timer); run(view); };
-        view.dom.addEventListener('kv-relayout', () => schedule(20));
+        storage.relayout = (d = 0) => { full = true; schedule(d); };
+        storage.relayoutNow = () => { full = true; clearTimeout(timer); run(view); };
+        view.dom.addEventListener('kv-relayout', () => { full = true; schedule(20); });
         schedule(0);
-        return { update(v, prev) { if (v.state.doc !== prev.doc) schedule(); }, destroy() { clearTimeout(timer); } };
+        return {
+          update(v, prev) {
+            if (v.state.doc === prev.doc) return;
+            const at = prev.doc.content.findDiffStart(v.state.doc.content);
+            if (at != null) dirtyFrom = Math.min(dirtyFrom, at);     // positions before it are the same in both documents
+            schedule();
+          },
+          destroy() { clearTimeout(timer); }
+        };
       }
     })];
   }

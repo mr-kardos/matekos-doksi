@@ -112,7 +112,7 @@ for (const bar of [$('#ribbon'), $('#tableBar'), $('.b1left')]) {
   bar.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.pop) return showPop(b.dataset.pop, b);
-    if (hfEd && (['math', 'image', 'pageBreak', 'toc', 'bulletList', 'orderedList', 'indent', 'outdent'].includes(b.dataset.cmd) || ['popTable', 'popShade', 'popBullet', 'popNum'].includes(b.dataset.pop)))
+    if (hfEd && (['math', 'image', 'pageBreak', 'toc', 'bulletList', 'orderedList', 'indent', 'outdent', 'twoCols'].includes(b.dataset.cmd) || ['popTable', 'popShade', 'popBullet', 'popNum'].includes(b.dataset.pop)))
       return toast('Az élőfejben és az élőlábban ez nem használható.');
     if (b.dataset.cmd && COMMANDS[b.dataset.cmd]) return COMMANDS[b.dataset.cmd]();
     if (b.dataset.tbl) return tableCmd(b.dataset.tbl);
@@ -198,8 +198,8 @@ $('#popMore').addEventListener('click', e => {
   const b = e.target.closest('[data-more]'); if (!b) return; closePops();
   const k = b.dataset.more, anchor = $('[data-pop="popMore"]');
   if (k === 'link') showPop('popLink', anchor);
-  else if (k === 'toc') showPop('popToc', anchor);
-  else if (k === 'nbsp') editor.chain().focus().insertContent('\u00a0').run();
+  else if (k === 'toc') { if (hfEd) toast('Az \u00e9l\u0151fejben \u00e9s az \u00e9l\u0151l\u00e1bban ez nem haszn\u00e1lhat\u00f3.'); else showPop('popToc', anchor); }
+  else if (k === 'nbsp') ch().insertContent('\u00a0').run();      // where the cursor is: the text, or the header / footer being edited
 });
 /* table of contents: insert / refresh, and its look (in the template, so it is the same in the whole document) */
 $('#popToc').onopen = () => { const t = docToc || {}; $('#tocIndent').checked = !!t.indent; $('#tocBold').checked = t.bold !== false; $('#tocLeader').value = t.leader ?? 'dot'; };

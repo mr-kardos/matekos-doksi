@@ -19,7 +19,7 @@ import { FONT_SETS, fontSet, allFamilies, familyCSS, familyFromCSS, familyLabel,
 import { startMathJax, renderInto, opts as mathOpts, clearMathCache, mathReady } from './math.js';
 import { DEFAULT_TPL, normalizeTpl, geometry, GAP, MM, variantFor } from './template.js';
 import { renderSheets, sheetHTML, esc, setHfHTML, setFirstPage } from './pages.js';
-import { FontOverrides } from './editor/extensions.js';
+import { FontOverrides, invalidateListGaps } from './editor/extensions.js';
 import { ParaFormat, KvBulletList, KvOrderedList, ListMarkers, KvTable, KvTableRow, KvTableCell, KvTableHeader, PageBreak, MathNode, KvImage, LineShade, tableContext, ListHang, LetterSpacing, TextCase, Pins, ActiveTable, CommentMark, ListJoin, setPinSpacers, setPinTop, setDocMathFont, lookOf, lookAtDom, marksAt, TabNode, listDefaults, ListItemAttrs, changeListLevel, HunTyping, Hyphens, hyphenKey, ListGapFit } from './editor/extensions.js';
 import { layoutTabs, DEFAULT_STEP, setStyleTabs } from './tabs.js';
 import { drawMarks, setCellFilter } from './marks.js';
@@ -32,7 +32,7 @@ import { importDocx } from './importDocx.js';
 import { SAMPLE_HTML } from './sample.js';
 import { svg } from './icons.js';
 import { checkForUpdate, openLink } from './updates.js';
-import { cleanPastedHTML } from './paste.js';
+import { cleanPastedHTML, joinPastedTeX } from './paste.js';
 import APP_ICON from '../public/app-icon.png?inline';
 import MATEKOS_BULLET from './matekos-vegtelen.png?inline';
 import { openMathEditor, isMathEditorOpen, applyMathEditor } from './mathEditor.js';

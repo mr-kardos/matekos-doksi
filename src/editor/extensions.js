@@ -187,7 +187,9 @@ export const KvOrderedList = OrderedList.extend({
       // list's symbol stands where the outer text starts – so the gaps are equal on every level
       gap: { default: null, parseHTML: el => numOrNull(el.getAttribute('data-gap')), renderHTML: a => a.gap ? { 'data-gap': a.gap, style: `--gap:${a.gap}cm` } : {} },
       numStyle: { default: null, parseHTML: el => el.getAttribute('data-num') || null, renderHTML: a => a.numStyle ? { 'data-num': a.numStyle } : {} },
-      cont: { default: false, parseHTML: el => el.getAttribute('data-cont') === '1', renderHTML: a => a.cont ? { 'data-cont': '1' } : {} }
+      cont: { default: false, parseHTML: el => el.getAttribute('data-cont') === '1', renderHTML: a => a.cont ? { 'data-cont': '1' } : {} },
+      // numbering started again on purpose ("Számozás újrakezdése" / a start number set): never joined to the list before it
+      restart: { default: false, parseHTML: el => el.getAttribute('data-restart') === '1', renderHTML: a => a.restart ? { 'data-restart': '1' } : {} }
     };
   }
 });
@@ -456,7 +458,18 @@ export function lookAtDom(el, bold = false) {
 }
 /** Formatting a new formula takes over: the marks in effect at the cursor (bold, colour, size, font…). */
 export const marksAt = state => (state.storedMarks || state.selection.$from.marks()).filter(m => !['link', 'code'].includes(m.type.name));
-const DOLLAR_RE = /(\\?)\$\$([^$]+?)\$\$|(\\?)\$([^$\s](?:[^$]*?[^$\s\\])?)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]/g;
+const TEX_ENVS = 'align|alignat|aligned|flalign|eqnarray|gather|gathered|multline|equation|split|cases|array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix';
+const DOLLAR_RE = new RegExp(String.raw`(\\?)\$\$([^$]+?)\$\$|(\\?)\$([^$\s](?:[^$]*?[^$\s\\])?)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]|\\begin\{((?:${TEX_ENVS})\*?)\}([\s\S]+?)\\end\{\7\}`, 'g');
+/** A pasted LaTeX environment -> the TeX of one formula: numbered document environments (align, gather, equation…)
+ *  become their in-formula forms (aligned, gathered), without numbers and labels; the others stay as they are. */
+export function envToTeX(env, body) {
+  const b = body.replace(/\\(label|tag)\{[^{}]*\}|\\(nonumber|notag)\b/g, '').trim(), name = env.replace(/\*$/, '');
+  if (/^(align|alignat|flalign|eqnarray)$/.test(name)) return `\\begin{aligned}${name === 'alignat' ? b.replace(/^\{\d+\}/, '') : b}\\end{aligned}`;
+  if (/^(gather|multline)$/.test(name)) return `\\begin{gathered}${b}\\end{gathered}`;
+  if (name === 'equation') return b;
+  if (name === 'split') return `\\begin{aligned}${b}\\end{aligned}`;
+  return `\\begin{${env}}${body}\\end{${env}}`;
+}
 
 function cellPosAround(doc, pos) {
   const $p = doc.resolve(pos);
@@ -481,7 +494,9 @@ export const MathNode = Node.create({
   },
   parseHTML() { return [{ tag: 'span[data-tex]' }]; },
   renderHTML({ node }) {
-    return ['span', { class: 'math' + (node.attrs.display ? ' disp' : '') + (node.attrs.wrap ? ' wrap' : ''), 'data-tex': node.attrs.tex, 'data-display': node.attrs.display ? '1' : '0', ...(node.attrs.wrap ? { 'data-wrap': '1' } : {}) }];
+    // only used for the clipboard: the TeX as text inside, so a formula copied into Word, Google Docs, an e-mail…
+    // arrives as its TeX instead of disappearing (pasted back here, the span is read by its attributes only)
+    return ['span', { class: 'math' + (node.attrs.display ? ' disp' : '') + (node.attrs.wrap ? ' wrap' : ''), 'data-tex': node.attrs.tex, 'data-display': node.attrs.display ? '1' : '0', ...(node.attrs.wrap ? { 'data-wrap': '1' } : {}) }, node.attrs.display ? `$$${node.attrs.tex}$$` : `$${node.attrs.tex}$`];
   },
   renderText({ node }) { return node.attrs.display ? `$$${node.attrs.tex}$$` : `$${node.attrs.tex}$`; },
   addNodeView() {
@@ -601,8 +616,8 @@ export const MathNode = Node.create({
           DOLLAR_RE.lastIndex = 0; let m;
           while ((m = DOLLAR_RE.exec(n.text))) {
             if (m[1] === '\\' || m[3] === '\\') continue;                 // \$ stays a dollar sign
-            const display = m[2] !== undefined || m[6] !== undefined;
-            const tex = (m[2] ?? m[4] ?? m[5] ?? m[6] ?? '').trim();
+            const display = m[2] !== undefined || m[6] !== undefined || m[7] !== undefined;
+            const tex = (m[7] !== undefined ? envToTeX(m[7], m[8]) : (m[2] ?? m[4] ?? m[5] ?? m[6] ?? '')).trim();
             if (tex) hits.push({ from: pos + m.index, to: pos + m.index + m[0].length, tex, display, marks: n.marks });
           }
         });
@@ -1208,7 +1223,19 @@ export const TabNode = Node.create({
     const opts = this.options;
     return [new Plugin({ view: () => ({ update: (view, prev) => {
       if (view.state.doc === prev.doc || !view.dom.querySelector('span.tab')) return;
-      layoutTabs(view.dom, opts.getScale ? opts.getScale() : 1);
+      // only the paragraphs the change touched (a tab depends on its own line only); the whole document is laid
+      // out again by the pagination round that follows a pause
+      const doc = view.state.doc, start = doc.content.findDiffStart(prev.doc.content);
+      if (start == null) return;
+      const end = prev.doc.content.findDiffEnd(doc.content);
+      const to = Math.max(start, end ? end.b : doc.content.size);       // end.b: the end of the change in the new document
+      const only = new Set();
+      doc.nodesBetween(Math.max(0, start - 1), Math.min(doc.content.size, to + 1), (n, pos) => {
+        if (!n.isTextblock) return true;
+        const d = view.nodeDOM(pos); if (d && d.nodeType === 1) only.add(d);
+        return false;
+      });
+      if (only.size) layoutTabs(view.dom, opts.getScale ? opts.getScale() : 1, null, only);
     } }) })];
   },
   addOptions() { return { getScale: () => 1 }; },
@@ -1443,7 +1470,7 @@ export const ListJoin = Extension.create({
             if (prev && /^(orderedList|bulletList)$/.test(c.type.name) && prev.type === c.type) {
               const a = prev.attrs, b = c.attrs;
               const same = c.type.name === 'orderedList'
-                ? (a.numStyle || null) === (b.numStyle || null) && (b.start == null || b.start === 1) && !b.cont
+                ? (a.numStyle || null) === (b.numStyle || null) && (b.start == null || b.start === 1) && !b.cont && !b.restart
                 : (a.bulletChar || '') === (b.bulletChar || '') && (a.bulletImage || '') === (b.bulletImage || '');
               if (same) joins.push(cp);
             }
@@ -1479,6 +1506,9 @@ export function neededGapPx(listEl, scale = 1, gapCm = null) {
 export function fitListGapsDOM(root, scale = 1) {
   for (const l of root.querySelectorAll('ul, ol')) l.style.setProperty('--gap', neededGapPx(l, scale, numOrNull(l.getAttribute('data-gap'))) + 'px');
 }
+/** Every list is measured again (the template or the fonts changed the look of the list symbols). */
+let gapEpoch = 0;
+export function invalidateListGaps() { gapEpoch++; }
 export const ListGapFit = Extension.create({
   name: 'listGapFit',
   addOptions() { return { getScale: () => 1 }; },
@@ -1489,24 +1519,35 @@ export const ListGapFit = Extension.create({
       state: { init: () => DecorationSet.empty, apply(tr, old) { const m = tr.getMeta(key); return m || old.map(tr.mapping, tr.doc); } },
       props: { decorations(st) { return key.getState(st); } },
       view(view) {
-        let raf = 0, sig = '';
+        let raf = 0, cache = new WeakMap(), cacheScale = 0, cacheEpoch = gapEpoch;
         const run = () => {
           raf = 0; if (!view.dom.isConnected) return;
           const sc = ext.options.getScale() || 1, decos = [];
+          // measured widths are kept per list (the same list node = the same content); measured again only when its
+          // symbols changed (numbering going on from an earlier list), the zoom, the template or the fonts changed
+          if (sc !== cacheScale || cacheEpoch !== gapEpoch) { cache = new WeakMap(); cacheScale = sc; cacheEpoch = gapEpoch; }
           let stale = false;
           view.state.doc.descendants((n, pos) => {
             if (n.type.name !== 'bulletList' && n.type.name !== 'orderedList') return;
             const dom = view.nodeDOM(pos); if (!dom || !dom.querySelectorAll) return;
-            const v = neededGapPx(dom, sc, n.attrs.gap) + 'px';
-            if (dom.style.getPropertyValue('--gap').trim() !== v) stale = true;      // a list drawn again (e.g. its setting changed)
-            decos.push(Decoration.node(pos, pos + n.nodeSize, { style: `--gap:${v}` }));
+            const sig = Array.from(dom.querySelectorAll(':scope > li > :first-child > .lm'), m => m.textContent + m.style.fontSize).join('|');
+            let c = cache.get(n);
+            if (!c || c.sig !== sig) { c = { sig, v: neededGapPx(dom, sc, n.attrs.gap) + 'px' }; cache.set(n, c); }
+            if (dom.style.getPropertyValue('--gap').trim() !== c.v) stale = true;      // a list drawn again (e.g. its setting changed)
+            decos.push(Decoration.node(pos, pos + n.nodeSize, { style: `--gap:${c.v}` }));
           });
-          const s = decos.map(d => d.from + d.type.attrs.style).join('|');
-          if (s !== sig || stale) { sig = s; view.dispatch(view.state.tr.setMeta(key, DecorationSet.create(view.state.doc, decos)).setMeta('addToHistory', false)); }
+          // the decorations already in place follow every change: a new set only when something is really different
+          const cur = key.getState(view.state);
+          const same = !stale && cur.find().length === decos.length && decos.every(d => cur.find(d.from, d.to).some(o => o.from === d.from && o.to === d.to && o.type.attrs.style === d.type.attrs.style));
+          if (!same) {
+            view.dispatch(view.state.tr.setMeta(key, DecorationSet.create(view.state.doc, decos)).setMeta('addToHistory', false));
+            // the text of a list starts elsewhere now: its tabs and the page breaks are laid out again
+            view.dom.dispatchEvent(new CustomEvent('kv-relayout'));
+          }
         };
         const later = () => { if (!raf) raf = requestAnimationFrame(run); };
         later();
-        return { update(v, prev) { if (v.state.doc !== prev.doc) later(); }, destroy() { cancelAnimationFrame(raf); } };
+        return { update(v, prev) { if (v.state.doc !== prev.doc || cacheEpoch !== gapEpoch) later(); }, destroy() { cancelAnimationFrame(raf); } };
       }
     })];
   }

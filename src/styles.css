@@ -131,6 +131,8 @@ mark{ color:inherit; padding:0; }
 .math.ProseMirror-selectednode,.math.in-sel{ background:var(--selbg); outline:none; }
 .mpending{ font-family:ui-monospace, Menlo, Consolas, monospace; font-size:.85em; color:#8a8f96; }
 .merr{ color:#c0392b; }
+.math .merr{ background:rgba(192,57,43,.08); border-bottom:1px dashed #c0392b; cursor:help; }
+.mperr{ margin-top:6px; color:#c0392b; font:12px var(--ui); }
 
 /* images */
 .imgw{ position:relative; display:inline-block; line-height:0; vertical-align:bottom; }
