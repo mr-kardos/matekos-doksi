@@ -2,6 +2,7 @@
 // Every text font and every math font was checked to contain the Hungarian letters (ő ű Ő Ű and the other accented
 // letters) – also inside formulas (\\text{…}). Computer Modern (MathJax 'tex') and Asana Math failed that test and are not offered.
 // The chosen set is stored in the document template (tpl.font); the app shows and exports with exactly these files.
+import { symbolsForFamily } from './symbols.js';
 const FILES = import.meta.glob('./fonts/families/*/*.{ttf,otf}', {query: '?url', import: 'default', eager: true});
 const fileOf = (fam, st) => Object.entries(FILES).find(([p]) => p.includes(`/families/${fam}/${st}.`))?.[1];
 
@@ -34,6 +35,18 @@ export const familyLabel = fam => { for (const f of Object.values(FONT_SETS)) if
 export const familyCSS = fam => `'MP ${fam}'`;
 /** Family key from a computed CSS font-family ("MP lato", serif …). */
 export const familyFromCSS = css => (String(css).match(/MP ([a-z0-9]+)/) || [])[1] || null;
+/** Greek letters typed in Bonum text come from STIX Two (Bonum's α is nearly the same shape as its a); the formulas of
+ *  Bonum take their Greek from STIX Two as well (src/math.js). The PDF export draws them the same way. */
+export const GREEK_RANGE = 'U+0370-03FF, U+1F00-1FFF';
+export const isGreek = cp => (cp >= 0x370 && cp <= 0x3ff) || (cp >= 0x1f00 && cp <= 0x1fff);
+const greekDone = new Set();
+export function bonumGreek(cssName) {
+  if (greekDone.has(cssName)) return; greekDone.add(cssName);
+  for (const [st, weight, style] of STYLES) {
+    const url = fileOf('stix2', st); if (!url) continue;
+    try { const ff = new FontFace(cssName, `url(${url})`, { weight, style, unicodeRange: GREEK_RANGE }); document.fonts.add(ff); } catch (e) { /* Bonum's own Greek stays */ }
+  }
+}
 /** Register every family with the browser; the files are fetched only when a family is actually used. */
 export function registerAllFamilies() {
   const {math, other} = allFamilies();
@@ -42,6 +55,8 @@ export function registerAllFamilies() {
     const list = STYLES.map(([st, weight, style]) => { const url = fileOf(fam, st); if (!url) return null;
       try { const ff = new FontFace('MP ' + fam, `url(${url})`, {weight, style}); document.fonts.add(ff); return ff; } catch (e) { return null; } });
     loaded.set(fam, Promise.resolve(list));
+    if (fam === 'bonum') bonumGreek('MP bonum');
+    symbolsForFamily('MP ' + fam);              // its mathematical signs: those of the formulas (after its own faces)
   }
 }
 /** URL of one style ('r', 'b', 'i', 'bi') of a family. */
@@ -59,7 +74,7 @@ export function loadTextFamily(fam) {
     try { const ff = new FontFace('MP ' + fam, `url(${url})`, {weight, style}); document.fonts.add(ff); return ff.load().catch(() => null); }
     catch (e) { return null; }
   }));
-  loaded.set(fam, p); return p;
+  loaded.set(fam, p); if (fam === 'bonum') bonumGreek('MP bonum'); symbolsForFamily('MP ' + fam); return p;
 }
 /** Use a font set for the slides (CSS variable --slide-font). */
 export function applyTextFont(key) {

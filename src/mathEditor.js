@@ -2,7 +2,7 @@
 // (MathLive: cursor and dashed placeholders shown in the formula), with buttons for every
 // notation used in the Hungarian (emelt szintű) érettségi. The TeX code stays available.
 import { MathfieldElement } from 'mathlive';
-import { renderInto } from './math.js';
+import { renderInto, primesTeX } from './math.js';
 
 /* ---- fonts of the editing view, embedded (works offline and in the browser version) ---- */
 const FONT_FILES = import.meta.glob('/node_modules/mathlive/fonts/*.woff2', { query: '?inline', import: 'default', eager: true });
@@ -162,7 +162,7 @@ function newRow() {
   mf.value = `\\begin{aligned}${first}\\\\\\placeholder{}&=\\placeholder{}\\end{aligned}`;
   intoRow(2); done();
 }
-function cleanTex() { return (mf.getValue('latex-without-placeholders') || '').trim(); }
+function cleanTex() { return primesTeX(mf.getValue('latex-without-placeholders') || '').trim(); }
 function syncFromField() {
   if (document.activeElement !== texBox) texBox.value = mf.value;
   const t = mf.value.replace(/\\placeholder\{\}/g, '\\square ');

@@ -7,6 +7,8 @@ import bolditalic from './fonts/bonum-bolditalic.ttf?inline';
 
 const URLS = { normal: regular, bold, italic, bolditalic };
 export const FONT_B64 = Object.fromEntries(Object.entries(URLS).map(([k, v]) => [k, v.slice(v.indexOf(',') + 1)]));
+import { symbolsForFamily } from './symbols.js';
+import { bonumGreek } from './fontsets.js';
 export const DOC_FONT = "'TeX Gyre Bonum', Georgia, serif";
 
 // Unicode coverage of the embedded text font (characters outside it are drawn as images in PDFs)
@@ -18,11 +20,14 @@ export const CMAP = new Set();
 
 export function loadFonts() {
   const defs = [['normal', '400', 'normal'], ['bold', '700', 'normal'], ['italic', '400', 'italic'], ['bolditalic', '700', 'italic']];
-  return Promise.all(defs.map(([k, weight, style]) => {
+  const all = Promise.all(defs.map(([k, weight, style]) => {
     try {
       const ff = new FontFace('TeX Gyre Bonum', 'url(' + URLS[k] + ')', { weight, style });
       document.fonts.add(ff);
       return ff.load().catch(() => null);
     } catch (e) { return null; }
   }));
+  bonumGreek('TeX Gyre Bonum');                 // its Greek letters: STIX Two (Bonum's α looks like its a)
+  symbolsForFamily('TeX Gyre Bonum');            // its mathematical signs: those of the formulas (after its own faces)
+  return all;
 }

@@ -323,3 +323,7 @@ code.k{ font:12px ui-monospace, Menlo, Consolas, monospace; background:var(--hov
 .ProseMirror .imgw{ z-index:3; }   /* above the (positioned) paragraphs around it: every point of a picture can be clicked */
 
 .imgw img{ -webkit-user-drag:none; user-select:none; }
+/* spaces next to mathematical signs in the text: the widths TeX gives them in formulas (src/editor/symbolSpacing.js) */
+.ProseMirror .msp-rel{ font-family:'Doksi Space rel'; }
+.ProseMirror .msp-bin{ font-family:'Doksi Space bin'; }
+.ProseMirror .msp-op{ font-family:'Doksi Space op'; }

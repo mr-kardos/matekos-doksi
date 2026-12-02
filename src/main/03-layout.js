@@ -347,6 +347,25 @@ function styleCSS() {
   css += `.docbody > :is(ul,ol):not(:has(+ :is(ul,ol))) > li:last-child > p:last-child:not([data-sa]){--sa:${+st.p.spaceAfter || 0}pt !important}\n`;
   return css;
 }
+/** Mathematical signs typed as text (=, +, <, °, parentheses…) are drawn with the glyphs of the formulas: the symbol
+ *  font is made from the document's math font, at the size the formulas are drawn next to this text font. */
+let symbolsFor = '';
+function symbolsSoon(fs) {
+  if (symbolsFor === fs.math + '|' + fs.text) return;
+  symbolsFor = fs.math + '|' + fs.text;
+  const fam = fs.text === 'bonum' ? 'TeX Gyre Bonum' : 'MP ' + fs.text;
+  (async () => {
+    try {
+      await document.fonts.load(`16px "${fam}"`);
+      // formulas are drawn to the x-height of the text around them (MathJax counts 1 ex = 0.5 em)
+      const probe = document.createElement('span');
+      probe.style.cssText = `position:absolute;left:-9999px;visibility:hidden;display:inline-block;height:1px;width:2ex;font:100px "${fam}"`;
+      document.body.appendChild(probe); const k = probe.getBoundingClientRect().width / 100 || 1; probe.remove();
+      const glyphs = await mathGlyphs(fs.math === 'bonum' ? null : fs.math, SYM_FORCE);
+      if (symbolsFor === fs.math + '|' + fs.text && setSymbolGlyphs(fs.math, glyphs, k)) { await document.fonts.ready; relayout(30); }
+    } catch (e) { console.warn('symbols', e); }
+  })();
+}
 /** Redraw formulas whose look (font, bold – from marks or the paragraph style) changed; all of them when forced. */
 function repaintMath(all) {
   editor.state.doc.descendants((n, pos) => {
@@ -381,6 +400,7 @@ function applyTpl(rerenderMath) {
   if (fs.text !== 'bonum') loadTextFamily(fs.text).then(() => relayout(30));
   for (const k of ['p', 'h1', 'h2', 'h3']) if (tpl.styles[k].font) loadTextFamily(tpl.styles[k].font).then(() => relayout(30));
   if (setDocMathFont(fs.math)) rerenderMath = true;
+  symbolsSoon(fs);
   let sheet = document.getElementById('tplStyles');
   if (!sheet) { sheet = document.createElement('style'); sheet.id = 'tplStyles'; document.head.appendChild(sheet); }
   const css = styleCSS(); if (sheet.textContent !== css) sheet.textContent = css;

@@ -21,7 +21,7 @@ const editor = new Editor({
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
     Subscript, Superscript,
     KvTable, KvTableRow, KvTableHeader, KvTableCell, LineShade,
-    ParaFormat, PageBreak,
+    ParaFormat, PageBreak, SymbolSpacing,
     MathNode.configure({
       onEdit: (pos, node) => openMath(pos, node),
       onRendered: () => relayout(60),

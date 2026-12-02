@@ -32,8 +32,9 @@ export function startMathJax(key = 'bonum') {
   activeFont = key;
   window.MathJax = mjConfig(key, LOCAL(), () => {
     window.MathJax.startup.defaultReady();
-    window.MathJax.startup.promise.then(() => {
+    window.MathJax.startup.promise.then(async () => {
       try { document.head.appendChild(window.MathJax.svgStylesheet()); } catch (e) { /* optional */ }
+      if (key === 'bonum') { try { await stixGreek(); } catch (e) { console.warn('greek', e); } }
       ready = true; readyResolve();
     });
   });
@@ -41,6 +42,62 @@ export function startMathJax(key = 'bonum') {
   s.src = MJ_SRC(); s.async = true;
   document.head.appendChild(s);
 }
+/** Bonum's math italic α is nearly the same shape as its italic a. With Bonum, every Greek letter of the formulas comes
+ *  from STIX Two (an α with a clear crossed tail; the Greek of the text comes from STIX Two too), scaled to Bonum's
+ *  x-height: upright, italic, bold and bold italic, small and capital, with the variants (ϑ ϕ ϖ ϱ ϵ). Everything else
+ *  stays Bonum. */
+const glyphScale = (d, f) => {
+  const [h, dp, w, o] = d, o2 = { ...o };
+  for (const k of ['sk', 'ic']) if (o2[k] != null) o2[k] = +(o2[k] * f).toFixed(3);
+  if (o2.p) o2.p = o2.p.replace(/-?\d*\.?\d+/g, n => String(Math.round(+n * f)));
+  return [+(h * f).toFixed(3), +(dp * f).toFixed(3), +(w * f).toFixed(3), o2];
+};
+const GREEK = [[0x391, 0x3A9], [0x3B1, 0x3C9], [0x3D1, 0x3D1], [0x3D5, 0x3D6], [0x3F0, 0x3F1], [0x3F4, 0x3F5], [0x1D6A8, 0x1D755]];
+async function stixGreek() {
+  const MJ = window.MathJax, name = 'mathjax-stix2';
+  MJ.config.loader.paths[name] = LOCAL() + `fonts/${name}-font`;
+  if (!MJ._.output.fonts?.[name]) await MJ.loader.load(`[${name}]/svg`);
+  const sc = Object.values(MJ._.output.fonts[name].svg_ts)[0].defaultChars.normal, bo = MJ.startup.output.font.variant.normal.chars;
+  if (!sc || !sc[0x1D465] || !bo[0x1D465]) return;
+  const f = bo[0x1D465][0] / sc[0x1D465][0];                      // x-heights of the italic x
+  for (const [a, b] of GREEK) for (let cp = a; cp <= b; cp++) if (sc[cp] && sc[cp][3] && sc[cp][3].p) bo[cp] = glyphScale(sc[cp], f);
+}
+
+/** The glyphs of a math font (normal and bold), for drawing the same symbols in the text. `force`: TeX that uses
+ *  every wanted character, so the font's parts holding them are loaded. */
+export async function mathGlyphs(key, force) {
+  await mathReady;
+  const other = key && key !== activeFont;
+  await renderSVG(force, false, false, false, other ? key : null);
+  await renderSVG(force, false, true, false, other ? key : null);
+  const font = other ? (await docFor(key)).out.font : window.MathJax.startup.output.font;
+  return { normal: font.variant.normal.chars, bold: font.variant.bold.chars, sup: font.params && font.params.sup1, shapes: await supShapes(other ? key : null, font) };
+}
+/** Primes and the degree sign as a formula draws them after a digit (0'0, 0''0, 0'''0, 0^{\circ}0): the glyph MathJax
+ *  uses there (a prime has its own superscript shape), its scale, its place after the digit and the room after it – read
+ *  from the drawn formula itself. {cp: {p, s, dx, dy, adv}} in font units (1000 = 1 em). */
+async function supShapes(key, font) {
+  const out = {}, tr = g => {
+    const a = (g && g.getAttribute('transform')) || '';
+    const t = /translate\(\s*([-\d.e]+)[ ,]+([-\d.e]+)\s*\)/.exec(a), s = /scale\(\s*([-\d.e]+)/.exec(a);
+    return { x: t ? +t[1] : 0, y: t ? +t[2] : 0, s: s ? +s[1] : 1 };
+  };
+  const zero = font.variant.normal.chars[0x30], baseW = zero ? zero[2] * 1000 : 500;
+  for (const [cp, tex] of [[0x2032, "0'0"], [0x2033, "0''0"], [0x2034, "0'''0"], [0xB0, '0^{\\circ}0']]) {
+    try {
+      const r = await renderSVG(tex, false, false, false, key); if (!r || !r.html) continue;
+      const d = document.createElement('div'); d.innerHTML = r.html;
+      const ms = d.querySelector('g[data-mml-node="msup"]'), scr = ms && ms.children[1], path = scr && scr.querySelector('path');
+      if (!path) continue;
+      let x = 0, y = 0, s = 1;
+      for (let g = path.parentElement; g; g = g.parentElement) { const t = tr(g); x = t.x + t.s * x; y = t.y + t.s * y; s *= t.s; if (g === scr) break; }
+      const next = ms.nextElementSibling, at = tr(ms).x;
+      out[cp] = { p: path.getAttribute('d').replace(/^M/, ''), s, dx: x - baseW, dy: y, adv: (next ? tr(next).x : at + baseW + 400) - at - baseW };
+    } catch (e) { /* the glyph's own shape is used */ }
+  }
+  return out;
+}
+
 /* Formulas next to a text in another math-capable font use that font's math letters. MathJax picks its math
    font at start-up, so every further font gets its own small MathJax document (same TeX settings, its own SVG
    output with that font), loaded the first time it is needed – in this same page, without blocking the others. */
@@ -199,7 +256,17 @@ function showBroken(el, tex, why) {
 
 /** Fill an element with the rendered formula (keeps the old picture until the new one is ready). */
 /** TeX copied from other programs may carry invisible characters or look-alike backslashes. */
-export const cleanTeX = t => String(t || '').replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\u00A0\u2009\u202F]/g, ' ').replace(/[\uFF3C\u29F5]/g, '\\');
+export const cleanTeX = t => primesTeX(String(t || '').replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\u00A0\u2009\u202F]/g, ' ').replace(/[\uFF3C\u29F5]/g, '\\'));
+/** The formula editor (MathLive) writes primes and degrees its own way: \degree, \doubleprime, \tripleprime (unknown to
+ *  MathJax), \prime on the line (a large prime at the baseline) and x^{\prime}^{\prime} (a double exponent error).
+ *  All of them become what TeX writes: x', x'', x''', {}^{\circ} \u2013 the same look and spacing as typed TeX. */
+export function primesTeX(t) {
+  return String(t || '')
+    .replace(/\\degree(?![a-zA-Z])/g, '{}^{\\circ}')
+    .replace(/\\(triple|double)prime(?![a-zA-Z])/g, (m, k) => k === 'triple' ? "'''" : "''")
+    .replace(/(?:\^\s*\{\s*\\prime\s*\}|\^\s*\\prime(?![a-zA-Z]))+/g, m => "'".repeat((m.match(/\\prime/g) || []).length))
+    .replace(/([^{^\s\\]|\})\s*\\prime(?![a-zA-Z])/g, "$1'");
+}
 export function renderInto(el, tex, display, onDone, bold, wrap, font) {
   tex = cleanTeX(tex);
   const tok = el._mj = (el._mj || 0) + 1;

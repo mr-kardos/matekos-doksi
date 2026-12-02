@@ -1,4 +1,4 @@
-# Matekos Doksi 1.3.1
+# Matekos Doksi 1.3.2
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**
@@ -209,6 +209,15 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
   * lists: space before / after set on items stays as set, also when the level changes or the numbering restarts;
   * the page count at the bottom of the left panel; resizing the side panels is smooth; a little room after the
     paragraph style box.
+
+* 1.3.2:
+  * mathematical signs typed as text (= + − < > ≤ ≥ ≠ ± × ÷ ° ′ ″ ( ) [ ] { } | ∞ ∈ ⊂ → …) are drawn with the glyphs of
+    the formulas (`src/symbols.js`: a small font made from the math font at start-up), on the screen and in the PDF;
+    a space typed next to them is as wide as TeX makes it (`src/editor/symbolSpacing.js`);
+  * with Bonum, every Greek letter – in the formulas and in the text – comes from STIX Two (Bonum's α looked like
+    its a);
+  * the formula editor's degree and prime signs (\degree, \prime, \doubleprime, x^{\prime}^{\prime}) are written as
+    TeX writes them: no more "\doubleprime" error, no large prime on the line.
 
 ## File format
 

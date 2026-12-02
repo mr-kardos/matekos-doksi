@@ -16,7 +16,7 @@ import { drawShadeBands } from './shading.js';
 
 import { loadFonts } from './fonts.js';
 import { FONT_SETS, fontSet, allFamilies, familyCSS, familyFromCSS, familyLabel, registerAllFamilies, loadTextFamily } from './fontsets.js';
-import { startMathJax, renderInto, opts as mathOpts, clearMathCache, mathReady } from './math.js';
+import { startMathJax, renderInto, opts as mathOpts, clearMathCache, mathReady, mathGlyphs } from './math.js';
 import { DEFAULT_TPL, normalizeTpl, geometry, GAP, MM, variantFor } from './template.js';
 import { renderSheets, sheetHTML, esc, setHfHTML, setFirstPage } from './pages.js';
 import { FontOverrides, invalidateListGaps } from './editor/extensions.js';
@@ -33,6 +33,8 @@ import { importDocx } from './importDocx.js';
 import { SAMPLE_HTML } from './sample.js';
 import { svg } from './icons.js';
 import { checkForUpdate, openLink } from './updates.js';
+import { setSymbolGlyphs, SYM_FORCE } from './symbols.js';
+import { SymbolSpacing } from './editor/symbolSpacing.js';
 import { cleanPastedHTML, joinPastedTeX, hasMathType, rtfEquations } from './paste.js';
 import APP_ICON from '../public/app-icon.png?inline';
 import MATEKOS_BULLET from './matekos-vegtelen.png?inline';

@@ -5,7 +5,8 @@ import { jsPDF } from 'jspdf';
 import 'svg2pdf.js';
 import { FONT_B64, CMAP } from './fonts.js';
 import { parse as parseFont } from 'opentype.js';
-import { familyFromCSS, familyFileURL } from './fontsets.js';
+import { familyFromCSS, familyFileURL, isGreek } from './fontsets.js';
+import { isSymbol, symbolGlyph } from './symbols.js';
 
 /* Text in fonts other than TeX Gyre Bonum: every glyph is written as its vector outline,
    exactly where the browser placed it (the Bonum text stays real, selectable PDF text). */
@@ -273,6 +274,9 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
       const off = baselineOffset(cs), size = parseFloat(cs.fontSize) * PT, st = styleOf(cs), col = rgb(cs.color) || { r: 0, g: 0, b: 0 };
       const ofam = outlineFam(cs), ot = ofam ? OT.get(ofam + '|' + st) : null;
+      // Bonum text: its Greek letters are STIX Two (as on the screen)
+      const bonumText = (familyFromCSS(cs.fontFamily) || (/TeX Gyre Bonum/.test(cs.fontFamily) ? 'bonum' : null)) === 'bonum';
+      const greekOT = bonumText && [...node.data].some(c => isGreek(c.codePointAt(0))) ? await otFont('stix2', st) : null;
       const caps = cs.textTransform === 'uppercase' ? (t => t.toLocaleUpperCase('hu')) : (t => t);
       if (el.classList.contains('shy')) {                      // a hyphenation point: drawn only where the line really breaks there
         range.selectNodeContents(node);
@@ -290,7 +294,8 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
         range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
         const rects = Array.from(range.getClientRects()).filter(r => r.width > 0.05);
         if (!rects.length) continue;
-        let perChar = rects.length > 1 || !supported(word) || !!ot;
+        // mathematical signs come from the symbol font made of the formula glyphs (as on the screen): placed one by one
+        let perChar = rects.length > 1 || !supported(word) || !!ot || [...word].some(c => isSymbol(c.codePointAt(0)) || (greekOT && isGreek(c.codePointAt(0))));
         if (!perChar) {
           measureDoc.setFont('Bonum', st); measureDoc.setFontSize(size);
           const want = pt(rects[0].width), have = measureDoc.getTextWidth(word);
@@ -306,7 +311,10 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
           range.setStart(node, m.index + i); range.setEnd(node, m.index + i + len);
           let r = null;
           for (const q of range.getClientRects()) if (q.width > 0.05 && (!r || q.width > r.width)) r = q;
-          if (r) {
+          const sg = r && isSymbol(cp) ? symbolGlyph(st, cp) : null, gg = r && !sg && greekOT && isGreek(cp) ? greekOT.charToGlyph(ch) : null;
+          if (r && gg && gg.index) { const a = loc(r.left, r.top); L[a.p].path.push({ ops: pathOps(gg.getPath(a.x, a.y + off * PT, size)), c: col }); }
+          else if (r && sg) { const a = loc(r.left, r.top); L[a.p].path.push({ ops: pathOps(sg.getPath(a.x, a.y + off * PT, size)), c: col }); }
+          else if (r) {
             if (ot) {
               const a = loc(r.left, r.top), g = ot.charToGlyph(ch);
               if (g && g.index) L[a.p].path.push({ ops: pathOps(g.getPath(a.x, a.y + off * PT, size)), c: col });
