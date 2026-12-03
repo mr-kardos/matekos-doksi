@@ -193,6 +193,10 @@ function fitField() {
 const fitSoon = () => { clearTimeout(fitT); fitT = setTimeout(() => { fitField(); setTimeout(fitField, 30); }, 0); };
 function build() {
   dlg = document.getElementById('mathDlg');
+  if (!dlg) {                                   // a page without the dialog element: it is made here
+    dlg = document.createElement('div'); dlg.className = 'mathdlg'; dlg.id = 'mathDlg'; dlg.hidden = true;
+    dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-label', 'Képletszerkesztő'); document.body.appendChild(dlg);
+  }
   dlg.innerHTML = `
     <div class="md-head" id="mdHead"><b>Képletszerkesztő</b><span class="phint">Építsd fel gombokkal vagy gépeléssel · Enter vagy Ctrl+M: kész · Shift+Enter: új sor · Esc: bezár · Ctrl+H: kitevő · Ctrl+L: index</span><button class="md-x" id="mdX" aria-label="Bezárás">×</button></div>
     <div class="mk-tabs" id="mkTabs"><button data-c="fav" class="on fav">★ Kedvencek</button>${CATS.map((c, i) => `<button data-c="${i}">${c[0]}</button>`).join('')}</div>
