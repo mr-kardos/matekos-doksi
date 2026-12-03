@@ -285,6 +285,38 @@ function measure(view, tpl, scale, startPos = 0) {
   return { decos, pages };
 }
 
+/**
+ * The first page break that is not where it should be once all breaks are in, or null. The breaks are worked out on
+ * the text as it is without them – but moving text to the next page can change how it flows: a paragraph that was
+ * beside a picture (narrow, more lines) stands at full width on the next page and becomes shorter, so everything after
+ * it moves up and a later line could slip into the header. Returns the position to lay out again from.
+ */
+export function firstMisplaced(view, tpl, scale) {
+  const g = geometry(tpl), er = view.dom.getBoundingClientRect();
+  const Y = cy => (cy - er.top) / scale + g.mt, pageOf = y => Math.max(0, Math.floor(y / g.P));
+  const set = pgKey.getState(view.state);
+  if (!set) return null;
+  for (const d of set.find()) {
+    const k = d.spec && d.spec.key;
+    if (!k || (k[0] !== 'b' && k[0] !== 'i')) continue;
+    let top = null, want = null;
+    try {
+      if (k[0] === 'b') {                                      // a block moved to the next page: its top at the text area's top
+        const n = view.nodeDOM(d.from); if (!n || !n.getBoundingClientRect) continue;
+        top = Y(n.getBoundingClientRect().top); want = g.contentTop(pageOf(top + 1));
+      } else {                                                 // a line moved to the next page: its line box at the top
+        const c = view.coordsAtPos(d.from, 1), $p = view.state.doc.resolve(d.from);
+        const blk = $p.depth ? view.nodeDOM($p.before()) : null; if (!blk || !blk.getBoundingClientRect) continue;
+        const cs = getComputedStyle(blk), fs = parseFloat(cs.fontSize) || 16, LH = cs.lineHeight === 'normal' ? fs * 1.2 : parseFloat(cs.lineHeight);
+        const th = (c.bottom - c.top) / scale;
+        top = Y(c.top); want = g.contentTop(pageOf(top + 1)) + Math.max(0, (LH - th) / 2);
+      }
+    } catch (e) { continue; }
+    if (top != null && Math.abs(top - want) > 1.5) return d.from;
+  }
+  return null;
+}
+
 export const Pagination = Extension.create({
   name: 'pagination',
   addOptions() { return { getTpl: null, getScale: () => 1, onLayout: null }; },
@@ -295,9 +327,10 @@ export const Pagination = Extension.create({
     // What the next round has to do. Typing only changes the text from a place on: the pages before it stay as they
     // are (dirtyFrom: the first changed position since the last round). Anything else – zoom, template, fonts, a
     // formula drawn, a picture moved – lays out the whole document, tabs included (full).
-    let dirtyFrom = 0, full = true;
-    const run = view => {
+    let dirtyFrom = 0, full = true, fixRounds = 0;
+    const run = (view, fixing = false) => {
       if (running || !view.dom.isConnected || !opts.getTpl) return;
+      if (!fixing) fixRounds = 0;
       running = true;
       opts.beforeRun && opts.beforeRun();          // the app keeps the view where it is while the layout is redone
       const tpl = opts.getTpl(), scale = opts.getScale() || 1;
@@ -313,6 +346,12 @@ export const Pagination = Extension.create({
         view.dispatch(view.state.tr.setMeta(pgKey, (from > 0 ? kept : DecorationSet.empty).add(view.state.doc, res.decos)).setMeta('addToHistory', false));
         storage.pages = res.pages;
         opts.onLayout && opts.onLayout(res.pages);
+        // the breaks may have changed how the text flows (see firstMisplaced): lay out again from the first one that is
+        // off, with the breaks before it kept and the text after it measured where it really is now (a few rounds)
+        if (fixRounds < 3) {
+          const bad = firstMisplaced(view, tpl, scale);
+          if (bad != null) { fixRounds++; dirtyFrom = Math.min(dirtyFrom, bad); clearTimeout(timer); timer = setTimeout(() => run(view, true), 0); }
+        }
       } catch (e) { full = true; throw e; }
       finally { running = false; opts.afterRun && opts.afterRun(); }
     };

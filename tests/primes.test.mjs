@@ -30,3 +30,17 @@ test('typed brackets grow with their content (\\left … \\right), unpaired ones
 test('primes that are already right, other commands and primes inside a superscript stay', () => {
   for (const t of ["f'(x)", String.raw`x^{\prime 2}`, String.raw`\primes`, String.raw`60^\circ`, String.raw`\degrees`]) assert.equal(primesTeX(t), t);
 });
+
+const { uprightGreek } = await import('../src/math.js');
+test('math italic Greek letters are drawn with the upright ones', () => {
+  const cp = c => c.codePointAt(0);
+  assert.equal(uprightGreek(cp('𝛼')), cp('α'));
+  assert.equal(uprightGreek(cp('𝜔')), cp('ω'));
+  assert.equal(uprightGreek(cp('𝛤')), cp('Γ'));
+  assert.equal(uprightGreek(cp('𝛴')), cp('Σ'));
+  assert.equal(uprightGreek(cp('𝜑')), cp('φ'));
+  assert.equal(uprightGreek(cp('𝜙')), cp('ϕ'));
+  assert.equal(uprightGreek(cp('𝜺')), cp('𝛆'));                     // bold italic -> bold upright
+  assert.equal(uprightGreek(cp('𝜕')), null);                         // ∂ stays
+  assert.equal(uprightGreek(cp('x')), null);
+});

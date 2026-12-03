@@ -277,7 +277,9 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
       // Bonum text: its Greek letters are STIX Two (as on the screen)
       const mathFam = isMathFamily(familyFromCSS(cs.fontFamily));      // a font without a math version keeps its own ° ′ % brackets
       const bonumText = (familyFromCSS(cs.fontFamily) || (/TeX Gyre Bonum/.test(cs.fontFamily) ? 'bonum' : null)) === 'bonum';
-      const greekOT = bonumText && [...node.data].some(c => isGreek(c.codePointAt(0))) ? await otFont('stix2', st) : null;
+      // Greek letters are upright everywhere: Bonum's from STIX Two, any other family's from its own upright face
+      const upSt = st === 'bolditalic' ? 'bold' : st === 'italic' ? 'normal' : st, hasGreek = [...node.data].some(c => isGreek(c.codePointAt(0)));
+      const greekOT = !hasGreek ? null : bonumText ? await otFont('stix2', upSt) : (ofam && upSt !== st ? await otFont(ofam, upSt) : null);
       const caps = cs.textTransform === 'uppercase' ? (t => t.toLocaleUpperCase('hu')) : (t => t);
       if (el.classList.contains('shy')) {                      // a hyphenation point: drawn only where the line really breaks there
         range.selectNodeContents(node);

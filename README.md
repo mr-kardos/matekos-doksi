@@ -1,4 +1,4 @@
-# Matekos Doksi 1.3.3
+# Matekos Doksi 1.3.4
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**
@@ -227,6 +227,11 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
   * in fonts without a math version (Lato, Roboto…) ° ′ ″ % and brackets keep the font's own look;
   * a selected formula can be made bold / normal again and again; making a formula in a bold heading normal no
     longer moves everything below it; tall pieces of formulas that may break into lines keep room above and below.
+
+* 1.3.4:
+  * page breaks: once the breaks are in, the pages are checked and laid out again from a break that moved (a
+    paragraph beside a picture becomes shorter on the next page) – no line slips into the header any more;
+  * Greek letters are upright everywhere: in the formulas (also bold) and in italic text, on the screen and in the PDF.
 
 ## File format
 

@@ -45,8 +45,17 @@ const greekDone = new Set();
 export function bonumGreek(cssName) {
   if (greekDone.has(cssName)) return; greekDone.add(cssName);
   for (const [st, weight, style] of STYLES) {
-    const url = fileOf('stix2', st); if (!url) continue;
+    const url = fileOf('stix2', st.replace('i', '') || 'r'); if (!url) continue;     // upright in italic text too
     try { const ff = new FontFace(cssName, `url(${url})`, { weight, style, unicodeRange: GREEK_RANGE }); document.fonts.add(ff); } catch (e) { /* Bonum's own Greek stays */ }
+  }
+}
+/** Greek letters are upright everywhere: in italic text of any other family they come from its upright faces. */
+function uprightGreekText(fam) {
+  const css = 'MP ' + fam;
+  if (fam === 'bonum' || greekDone.has(css)) return; greekDone.add(css);
+  for (const [st, weight] of [['r', '400'], ['b', '700']]) {
+    const url = fileOf(fam, st); if (!url) continue;
+    try { document.fonts.add(new FontFace(css, `url(${url})`, { weight, style: 'italic', unicodeRange: GREEK_RANGE })); } catch (e) { /* its italic Greek stays */ }
   }
 }
 /** Register every family with the browser; the files are fetched only when a family is actually used. */
@@ -57,7 +66,7 @@ export function registerAllFamilies() {
     const list = STYLES.map(([st, weight, style]) => { const url = fileOf(fam, st); if (!url) return null;
       try { const ff = new FontFace('MP ' + fam, `url(${url})`, {weight, style}); document.fonts.add(ff); return ff; } catch (e) { return null; } });
     loaded.set(fam, Promise.resolve(list));
-    if (fam === 'bonum') bonumGreek('MP bonum');
+    if (fam === 'bonum') bonumGreek('MP bonum'); else uprightGreekText(fam);
     symbolsForFamily('MP ' + fam, isMathFamily(fam));              // its mathematical signs: those of the formulas (after its own faces)
   }
 }
@@ -76,7 +85,7 @@ export function loadTextFamily(fam) {
     try { const ff = new FontFace('MP ' + fam, `url(${url})`, {weight, style}); document.fonts.add(ff); return ff.load().catch(() => null); }
     catch (e) { return null; }
   }));
-  loaded.set(fam, p); if (fam === 'bonum') bonumGreek('MP bonum'); symbolsForFamily('MP ' + fam, isMathFamily(fam)); return p;
+  loaded.set(fam, p); if (fam === 'bonum') bonumGreek('MP bonum'); else uprightGreekText(fam); symbolsForFamily('MP ' + fam, isMathFamily(fam)); return p;
 }
 /** Use a font set for the slides (CSS variable --slide-font). */
 export function applyTextFont(key) {

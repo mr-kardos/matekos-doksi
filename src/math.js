@@ -60,7 +60,27 @@ async function stixGreek() {
   const sc = Object.values(MJ._.output.fonts[name].svg_ts)[0].defaultChars.normal, bo = MJ.startup.output.font.variant.normal.chars;
   if (!sc || !sc[0x1D465] || !bo[0x1D465]) return;
   const f = bo[0x1D465][0] / sc[0x1D465][0];                      // x-heights of the italic x
-  for (const [a, b] of GREEK) for (let cp = a; cp <= b; cp++) if (sc[cp] && sc[cp][3] && sc[cp][3].p) bo[cp] = glyphScale(sc[cp], f);
+  for (const [a, b] of GREEK) for (let cp = a; cp <= b; cp++) {
+    const src = uprightGreek(cp) || cp;                            // italic Greek: drawn upright (see uprightGreek)
+    if (sc[src] && sc[src][3] && sc[src][3].p) bo[cp] = glyphScale(sc[src], f);
+  }
+}
+/** Greek letters are upright everywhere, in the formulas too (α β γ as in the text, not slanted): the math italic
+ *  Greek letters (U+1D6E2–1D71B) are drawn with the upright ones (U+0391–03C9 and the variants), the bold italic ones
+ *  (U+1D71C–1D755) with the bold upright ones (U+1D6A8–1D6E1). Returns the upright code point, or null. */
+const VARIANTS = [0x3F5, 0x3D1, 0x3F0, 0x3D5, 0x3F1, 0x3D6];      // ϵ ϑ ϰ ϕ ϱ ϖ (after ∂ in the math alphabets)
+export function uprightGreek(cp) {
+  if (cp >= 0x1D71C && cp <= 0x1D755) return cp - 0x1D71C + 0x1D6A8;
+  if (cp < 0x1D6E2 || cp > 0x1D71B) return null;
+  const k = cp - 0x1D6E2;
+  if (k <= 24) return k === 17 ? 0x3F4 : 0x391 + k;                // capitals (ϴ in the gap after Ρ)
+  if (k >= 26 && k <= 50) return 0x3B1 + (k - 26);                   // small letters (ς where the gap is)
+  if (k >= 52) return VARIANTS[k - 52];
+  return null;                                                     // ∇ and ∂ stay as they are
+}
+/** The same for any math font: its italic Greek drawn with its own upright letters. */
+function uprightGreekIn(chars) {
+  for (let cp = 0x1D6E2; cp <= 0x1D755; cp++) { const u = uprightGreek(cp); if (u && chars[u] && chars[u][3] && chars[u][3].p) chars[cp] = chars[u]; }
 }
 
 /** The glyphs of a math font (normal and bold), for drawing the same symbols in the text. `force`: TeX that uses
@@ -112,6 +132,7 @@ function docFor(key) {
     const out = new MJ._.output.svg_ts.SVG({fontData: FontClass, fontCache: 'none', linebreaks: {inline: false}, dynamicPrefix: `[${name}]/svg/dynamic`});
     const input = new MJ._.input.tex_ts.TeX({...MJ.config.tex});
     const doc = MJ._.mathjax.mathjax.document(document, {InputJax: input, OutputJax: out});
+    try { uprightGreekIn(out.font.variant.normal.chars); } catch (e) { /* its own italic Greek stays */ }
     return {doc, out, queue: Promise.resolve()};
   });
   extra.set(key, p); return p;
