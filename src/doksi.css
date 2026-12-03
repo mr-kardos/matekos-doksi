@@ -212,6 +212,9 @@ body.noprops-on .ctxbar{ right:58px; }
 /* formulas that may break at the end of the line */
 .math.wrap{ display:inline; white-space:normal; }
 .math.wrap mjx-container{ display:inline !important; white-space:normal !important; }
+/* a tall piece of a formula that may break into lines (a fraction, a root, a big bracket…) keeps a little room
+   above and below, as the other formulas do, so it never touches the lines around it */
+.math.wrap mjx-container > svg[data-tall]{ margin:.154em 0; }
 #props .fgrid.three{ grid-template-columns:1fr 1fr 1fr; }
 #props .fld textarea{ min-height:46px; }
 .hfpic .imgpick img{ height:26px; }

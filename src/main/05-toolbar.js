@@ -13,7 +13,18 @@ function lookAt(test) {
 }
 /** B / I / U: a mark normally; inside a style that already has it (e.g. a bold heading) it switches it off. */
 function toggleLook(mark, prop, offValue, test) {
-  const ed = AE(), ts = ed.getAttributes('textStyle');
+  const ed = AE(), sel = ed.state.selection;
+  // a selected formula (or other inline object): its own marks – the editor's checks only look at text, so a bold
+  // formula was "switched off" with a weight-400 override on top of its bold mark, and could not be made bold again
+  if (sel.node && sel.node.isInline) {
+    const own = sel.node.marks, has = own.some(m => m.type.name === mark), tsm = own.find(m => m.type.name === 'textStyle');
+    if (tsm && tsm.attrs[prop] === offValue) return ch().setMark('textStyle', { [prop]: null }).removeEmptyTextStyle().run();
+    if (has) return ch().unsetMark(mark).run();
+    const el = ed.view.nodeDOM(sel.from);                                // the object's own look (not the text next to it)
+    if (el && el.nodeType === 1 ? test(getComputedStyle(el)) : lookAt(test)) return ch().setMark('textStyle', { [prop]: offValue }).run();
+    return ch().setMark(mark).run();
+  }
+  const ts = ed.getAttributes('textStyle');
   if (ed.isActive(mark)) return ch().unsetMark(mark).run();
   if (ts[prop] === offValue) return ch().setMark('textStyle', { [prop]: null }).removeEmptyTextStyle().run();
   if (lookAt(test)) return ch().setMark('textStyle', { [prop]: offValue }).run();

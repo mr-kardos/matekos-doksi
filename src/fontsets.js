@@ -18,6 +18,8 @@ export const FONT_SETS = {
   dejavu:  {label: 'DejaVu Serif',          text: 'dejavu',  math: 'dejavu',  note: 'széles, erős, kis méretben is jó'},
 };
 export const DEFAULT_FONT = 'bonum';
+/** Has this text family a math version (a font set)? null / undefined: the document's default, Bonum. */
+export const isMathFamily = fam => !fam || Object.values(FONT_SETS).some(f => f.text === fam);
 /** Other text fonts (no math version): all four styles, Hungarian letters checked; subset to Latin/Greek/symbols. */
 export const OTHER_FONTS = {
   liberationsans: 'Liberation Sans (Arial-szerű)', carlito: 'Carlito (Calibri-szerű)', caladea: 'Caladea (Cambria-szerű)',
@@ -56,7 +58,7 @@ export function registerAllFamilies() {
       try { const ff = new FontFace('MP ' + fam, `url(${url})`, {weight, style}); document.fonts.add(ff); return ff; } catch (e) { return null; } });
     loaded.set(fam, Promise.resolve(list));
     if (fam === 'bonum') bonumGreek('MP bonum');
-    symbolsForFamily('MP ' + fam);              // its mathematical signs: those of the formulas (after its own faces)
+    symbolsForFamily('MP ' + fam, isMathFamily(fam));              // its mathematical signs: those of the formulas (after its own faces)
   }
 }
 /** URL of one style ('r', 'b', 'i', 'bi') of a family. */
@@ -74,7 +76,7 @@ export function loadTextFamily(fam) {
     try { const ff = new FontFace('MP ' + fam, `url(${url})`, {weight, style}); document.fonts.add(ff); return ff.load().catch(() => null); }
     catch (e) { return null; }
   }));
-  loaded.set(fam, p); if (fam === 'bonum') bonumGreek('MP bonum'); symbolsForFamily('MP ' + fam); return p;
+  loaded.set(fam, p); if (fam === 'bonum') bonumGreek('MP bonum'); symbolsForFamily('MP ' + fam, isMathFamily(fam)); return p;
 }
 /** Use a font set for the slides (CSS variable --slide-font). */
 export function applyTextFont(key) {

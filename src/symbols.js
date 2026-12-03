@@ -9,13 +9,18 @@ export const SYM_TEXT = '=<>≤≥≠≈≡∼≅∝' + '+−±∓×÷⋅·∘' 
 const CPS = [...SYM_TEXT].map(c => c.codePointAt(0));
 const SET = new Set(CPS);
 /** Is this character drawn from the symbol font? */
-export const isSymbol = cp => SET.has(cp) && !!fonts;
+/** Signs that a text font draws in its own style when it has no math version (Lato, Roboto…): degree, primes, percent,
+ *  brackets. Fonts with a math version (the font sets) take these from the formulas too. */
+const TEXTISH = new Set([...'°′″‴%()[]{}|'].map(c => c.codePointAt(0)));
+/** Is this character drawn from the symbol font? mathFamily: the text font has a math version (Bonum, Pagella…). */
+export const isSymbol = (cp, mathFamily = true) => SET.has(cp) && !!fonts && (mathFamily || !TEXTISH.has(cp));
 /** TeX using every sign above, so the math font's parts holding them are loaded before the font is made. */
 export const SYM_FORCE = '=<>\\le\\ge\\ne\\approx\\equiv\\sim\\cong\\propto+-\\pm\\mp\\times\\div\\cdot\\circ()[]\\{\\}|'
   + '\\text{°·′″‴%}\\infty\\surd\\angle\\perp\\parallel\\in\\notin\\subset\\supset\\subseteq\\supseteq\\cup\\cap\\setminus\\emptyset\\forall\\exists'
   + '\\to\\leftarrow\\leftrightarrow\\Rightarrow\\Leftarrow\\Leftrightarrow\\partial\\nabla\\sum\\prod\\int';
 const NAME = 'Doksi Symbols';
-const RANGE = CPS.map(c => 'U+' + c.toString(16).toUpperCase()).join(', ');
+const rangeOf = list => list.map(c => 'U+' + c.toString(16).toUpperCase()).join(', ');
+const RANGE = rangeOf(CPS), RANGE_CORE = rangeOf(CPS.filter(c => !TEXTISH.has(c)));
 
 /** MathJax glyph path ("x y L x y C …", in font units, y up) -> opentype path, scaled (and raised by dy). */
 function glyphPath(p, k, dy = 0, dx = 0) {
@@ -87,22 +92,23 @@ function makeSpaceFonts(k) {
 
 let fonts = null;              // {normal, bold}: opentype fonts (also used by the PDF export)
 let faces = [];                // FontFace objects in document.fonts
-let families = new Set();      // CSS family names the signs are added to
+let families = new Map();      // CSS family names the signs are added to -> has a math version
 let madeFor = '';
 /** The opentype glyph of a sign for a text style ('normal', 'bold', 'italic', 'bolditalic'), or null. */
 export const symbolGlyph = (st, cp) => { const f = fonts ? (/bold/.test(st) ? fonts.bold : fonts.normal) : null; return f ? f._byCp.get(cp) || fonts.normal._byCp.get(cp) || null : null; };
 
 function addFaces(fam) {
   if (!fonts) return;
+  const range = families.get(fam) === false ? RANGE_CORE : RANGE;
   const bufN = fonts.normal._buf, bufB = fonts.bold._buf;
   for (const [buf, weight] of [[bufN, '400'], [bufB, '700']]) for (const style of ['normal', 'italic']) {
-    try { const ff = new FontFace(fam, buf, { weight, style, unicodeRange: RANGE }); document.fonts.add(ff); faces.push(ff); } catch (e) { /* this family keeps its own signs */ }
+    try { const ff = new FontFace(fam, buf, { weight, style, unicodeRange: range }); document.fonts.add(ff); faces.push(ff); } catch (e) { /* this family keeps its own signs */ }
   }
 }
 /** The signs are added to this text family too (call after the family's own faces were added). */
-export function symbolsForFamily(fam) {
+export function symbolsForFamily(fam, mathFamily = true) {
   if (families.has(fam)) return;
-  families.add(fam);
+  families.set(fam, mathFamily);
   addFaces(fam);
 }
 /**
@@ -120,6 +126,6 @@ export function setSymbolGlyphs(key, glyphs, k = 1) {
   fonts = { normal: n, bold: bb };
   madeFor = sig;
   makeSpaceFonts(k);
-  for (const fam of families) addFaces(fam);
+  for (const fam of families.keys()) addFaces(fam);
   return true;
 }

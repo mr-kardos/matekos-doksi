@@ -130,6 +130,10 @@ mark{ color:inherit; padding:0; }
 .math:not(.wrap):not(.disp){ max-width:100%; }
 .math.disp{ display:block; text-align:center; padding:.3em 0; }
 .math mjx-container{ margin:0 !important; display:inline-block !important; }
+/* a formula is sized in ex of the text around it: always those of the regular face – the bold face's x-height is a
+   little different, so making a formula in a bold heading normal (or bold) resized it by a fraction of a pixel and
+   everything below it moved (the formulas visibly jumped, snapping to the next pixel) */
+.math mjx-container{ font-weight:400 !important; font-style:normal !important; }
 .math.ProseMirror-selectednode,.math.in-sel{ background:var(--selbg); outline:none; }
 .mpending{ font-family:ui-monospace, Menlo, Consolas, monospace; font-size:.85em; color:#8a8f96; }
 .merr{ color:#c0392b; }

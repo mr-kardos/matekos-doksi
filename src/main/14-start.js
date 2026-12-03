@@ -68,4 +68,4 @@
 })();
 
 // Hooks for automated layout/print tests
-window.mdoksi = { runUpdateCheck, editor, editHF, closeHF, importDocx, importMarkdown, exportMarkdown, makePdf, get tpl() { return tpl; }, set tpl(t) { tpl = normalizeTpl(t); applyTpl(true); }, get pages() { return pageCount; }, ready, setZoom: z => { zoomMode = z; applyZoom(); }, setZoomAt: setZoom, renderThumbs };
+window.mdoksi = { runUpdateCheck, editor, openText: (text, name = 'teszt.mdoksi') => openedDocument({ data: parseDocumentFile(text), name }), editHF, closeHF, importDocx, importMarkdown, exportMarkdown, makePdf, get tpl() { return tpl; }, set tpl(t) { tpl = normalizeTpl(t); applyTpl(true); }, get pages() { return pageCount; }, ready, setZoom: z => { zoomMode = z; applyZoom(); }, setZoomAt: setZoom, renderThumbs };

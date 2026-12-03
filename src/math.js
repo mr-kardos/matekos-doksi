@@ -168,6 +168,9 @@ function hun(tex, display, bold) {
       .replace(/\\tan(?![a-zA-Z])/g, '\\tg').replace(/\\cot(?![a-zA-Z])/g, '\\ctg');
   }
   if (opts.decComma) s = s.replace(/(\d),(?=\d)/g, '$1{,}');
+  s = autoFences(s);
+  // integrals with their limits above and below the sign (amsmath's "intlimits")
+  s = s.replace(/\\(int|iint|iiint|oint)(?![a-zA-Z])(?!\s*\\(?:no)?limits)/g, '\\$1\\limits');
   // inline formulas in display size (full fractions, limits above/below) – but they stay in the line
   if (bold) s = '\\boldsymbol{' + boldCells(s) + '}';
   if (!display && opts.displayInline) s = '\\displaystyle ' + s;
@@ -202,6 +205,8 @@ export function renderSVG(tex, display, bold, wrap, font) {
         const l = g.getAttribute('data-latex') || '';
         if (/^\\(left|right|[bB]igg?[lr]?)/.test(l)) { g.setAttribute('stroke', 'currentColor'); g.setAttribute('stroke-width', '36'); g.setAttribute('stroke-linejoin', 'round'); }
       }
+      // tall pieces (taller than a line of text with an exponent): room above and below them (see doksi.css)
+      for (const sv of node.querySelectorAll(':scope > svg')) if (parseFloat(sv.getAttribute('height')) >= 2.9) sv.setAttribute('data-tall', '1');
       return { html: node.outerHTML, error: false };
     })
     .catch(() => null)
@@ -263,9 +268,68 @@ export const cleanTeX = t => primesTeX(String(t || '').replace(/[\u200B-\u200D\u
 export function primesTeX(t) {
   return String(t || '')
     .replace(/\\degree(?![a-zA-Z])/g, '{}^{\\circ}')
+    .replace(/‴/g, "'''").replace(/″/g, "''").replace(/′/g, "'")                 // prime signs typed as characters
     .replace(/\\(triple|double)prime(?![a-zA-Z])/g, (m, k) => k === 'triple' ? "'''" : "''")
-    .replace(/(?:\^\s*\{\s*\\prime\s*\}|\^\s*\\prime(?![a-zA-Z]))+/g, m => "'".repeat((m.match(/\\prime/g) || []).length))
+    // a superscript holding only primes is the primes themselves: x^{''} -> x'' (not primes raised twice, tiny)
+    .replace(/(?:\^\s*(?:\{\s*(?:(?:'|\\prime(?![a-zA-Z]))\s*)+\}|\\prime(?![a-zA-Z])))+/g, m => "'".repeat((m.match(/'|\\prime/g) || []).length))
     .replace(/([^{^\s\\]|\})\s*\\prime(?![a-zA-Z])/g, "$1'");
+}
+/**
+ * Brackets typed as they are – ( ) [ ] \{ \} – grow with what is between them, as if written with \left … \right.
+ * Pairs are found within the same group and alignment cell; a bracket that has no pair (a Hungarian interval such as
+ * ]a; b[ or [a; b[) stays as it is, and so does one written with \left, \right, \big…, the optional argument of
+ * \sqrt[3]{…}, and anything in \text{…}. \mathopen{} / \mathclose{} keep TeX's spacing of a plain bracket: f(x) gets
+ * no space before the bracket, as with the mleftright package.
+ */
+export function autoFences(s) {
+  const toks = [], n = s.length;
+  const groupEnd = (i, open, close) => { let d = 0; for (let j = i; j < n; j++) { const c = s[j]; if (c === '\\') { j++; continue; } if (c === open) d++; else if (c === close && --d === 0) return j; } return -1; };
+  let i = 0, prev = '';
+  while (i < n) {
+    const c = s[i];
+    if (c === '\\') {
+      const cmd = (/^\\([a-zA-Z]+|.)/.exec(s.slice(i)) || ['\\'])[0];
+      if (/^\\(left|right|middle|[bB]igg?[lrm]?)$/.test(cmd)) {          // a sized bracket: stays with its own delimiter
+        const dm = /^\s*(\\[a-zA-Z]+|\\.|.)/.exec(s.slice(i + cmd.length)), len = cmd.length + (dm ? dm[0].length : 0);
+        toks.push({ t: s.slice(i, i + len), k: 'x' }); i += len; prev = 'x'; continue;
+      }
+      if (/^\\(text|textrm|textit|textbf|mbox|hbox|mathrm|operatorname)$/.test(cmd)) {   // text: never touched
+        let j = i + cmd.length; if (s[j] === '*') j++; while (s[j] === ' ') j++;
+        const e = s[j] === '{' ? groupEnd(j, '{', '}') : -1;
+        if (e > 0) { toks.push({ t: s.slice(i, e + 1), k: 'x' }); i = e + 1; prev = 'x'; continue; }
+      }
+      if (cmd === '\\{' || cmd === '\\}') { toks.push({ t: cmd, k: cmd === '\\{' ? 'o' : 'c' }); i += 2; prev = cmd; continue; }
+      if (cmd === '\\\\') { toks.push({ t: cmd, k: 'cell' }); i += 2; prev = cmd;
+        if (/^\s*\[/.test(s.slice(i))) { const j = s.indexOf('[', i), e = groupEnd(j, '[', ']'); if (e > 0) { toks.push({ t: s.slice(i, e + 1), k: 'x' }); i = e + 1; } }   // \\[2pt]
+        continue; }
+      toks.push({ t: cmd, k: 'x' }); i += cmd.length; prev = cmd; continue;
+    }
+    if (c === '[' && /^\\sqrt$/.test(prev)) {                            // \sqrt[3]{…}: an argument, not a bracket
+      const e = groupEnd(i, '[', ']'); if (e > 0) { toks.push({ t: s.slice(i, e + 1), k: 'x' }); i = e + 1; prev = 'x'; continue; }
+    }
+    if (c === '(' || c === '[') toks.push({ t: c, k: 'o' });
+    else if (c === ')' || c === ']') toks.push({ t: c, k: 'c' });
+    else if (c === '{') toks.push({ t: c, k: 'g+' });
+    else if (c === '}') toks.push({ t: c, k: 'g-' });
+    else if (c === '&') toks.push({ t: c, k: 'cell' });
+    else toks.push({ t: c, k: 'x' });
+    if (!/\s/.test(c)) prev = c;
+    i++;
+  }
+  // pairs: an opening and the next closing one at the same depth, with no cell boundary between them
+  const stack = [];
+  let depth = 0;
+  for (const tk of toks) {
+    if (tk.k === 'g+') { depth++; continue; }
+    if (tk.k === 'g-') { while (stack.length && stack[stack.length - 1].d >= depth) stack.pop(); depth--; continue; }
+    if (tk.k === 'cell') { while (stack.length && stack[stack.length - 1].d >= depth) stack.pop(); continue; }
+    if (tk.k === 'o') stack.push({ tk, d: depth });
+    else if (tk.k === 'c' && stack.length && stack[stack.length - 1].d === depth) {
+      const o = stack.pop().tk;
+      o.t = '\\mathopen{}\\left' + o.t; tk.t = '\\right' + tk.t + '\\mathclose{}';
+    }
+  }
+  return toks.map(t => t.t).join('');
 }
 export function renderInto(el, tex, display, onDone, bold, wrap, font) {
   tex = cleanTeX(tex);

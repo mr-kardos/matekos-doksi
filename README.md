@@ -1,4 +1,4 @@
-# Matekos Doksi 1.3.2
+# Matekos Doksi 1.3.3
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**
@@ -218,6 +218,15 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
     its a);
   * the formula editor's degree and prime signs (\degree, \prime, \doubleprime, x^{\prime}^{\prime}) are written as
     TeX writes them: no more "\doubleprime" error, no large prime on the line.
+
+* 1.3.3:
+  * brackets typed as they are – ( ) [ ] \{ \} – grow with their content (as \left … \right, with the spacing of a
+    plain bracket); unpaired ones (Hungarian intervals), sized ones and \text{…} stay as they are;
+  * integrals have their limits above and below the sign; primes in a superscript (x^{''}) and typed ′ ″ are plain
+    TeX primes;
+  * in fonts without a math version (Lato, Roboto…) ° ′ ″ % and brackets keep the font's own look;
+  * a selected formula can be made bold / normal again and again; making a formula in a bold heading normal no
+    longer moves everything below it; tall pieces of formulas that may break into lines keep room above and below.
 
 ## File format
 
