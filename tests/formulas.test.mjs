@@ -11,7 +11,7 @@ for (const k of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'Mutati
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
 after(() => server.close());
-const { hunTexError } = await server.ssrLoadModule('/src/math.js');
+const { hunTexError, autoFences, primesTeX, boldCells, hun, nextRowTeX, topLevelEq } = await server.ssrLoadModule('/src/math.js');
 const { cleanPastedHTML, joinPastedTeX, mathmlToTeX, wordEquationToTeX } = await server.ssrLoadModule('/src/paste.js');
 const X = await server.ssrLoadModule('/src/editor/extensions.js');
 const { restartPos } = await server.ssrLoadModule('/src/editor/pagination.js');
@@ -88,5 +88,50 @@ test('a partial page layout starts at the changed block – or at the headings k
   assert.equal(restartPos(doc, pos[4] + 1, tpl), pos[4]);        // "vége": its own block
   assert.equal(restartPos(doc, pos[3] + 2, tpl), pos[1]);        // "szöveg": back to the Cím (Cím + Alcím move with it)
   assert.equal(restartPos(doc, 1, tpl), 0);
+  ed.destroy();
+});
+
+test('autoFences keeps Hungarian reversed interval unions and optional [...] TeX arguments intact', () => {
+  const L = `${B}mathopen{}${B}left`, R = `${B}mathclose{}`;
+  assert.equal(autoFences(`[0; ${B}frac{${B}pi}{2}[ ${B}cup ]${B}frac{3${B}pi}{2}; 2${B}pi]`),
+    `[0; ${B}frac{${B}pi}{2}[ ${B}cup ]${B}frac{3${B}pi}{2}; 2${B}pi]`);
+  assert.equal(autoFences(`]a; b[ ${B}cup ]c; d[`), `]a; b[ ${B}cup ]c; d[`);
+  assert.equal(autoFences(`${B}{ x ${B}in ${B}mathbb{R} ${B}mid x ${B}in ]0; 1[ ${B}}`),
+    `${L}${B}{ x ${B}in ${B}mathbb{R} ${B}mid x ${B}in ]0; 1[ ${B}right${B}}${R}`);
+  assert.equal(autoFences(`${B}xrightarrow[x ${B}to 0]{f}`), `${B}xrightarrow[x ${B}to 0]{f}`);
+  assert.equal(autoFences(`${B}begin{aligned}[t] x &= (a+b) ${B}end{aligned}`),
+    `${B}begin{aligned}[t] x &= ${L}(a+b${B}right)${R} ${B}end{aligned}`);
+});
+
+test('primesTeX, boldCells, and hun handle 90^\\degree, \\\\[6pt], \\hline, and \\\\int safely', () => {
+  assert.equal(primesTeX(`90^${B}degree + 45^{${B}degree}`), `90^{${B}circ} + 45^{${B}circ}`);
+  assert.equal(boldCells(`${B}begin{aligned}[t] x &= 1 ${B}${B}[6pt] y &= 2 ${B}end{aligned}`),
+    `${B}begin{aligned}[t]${B}boldsymbol{ x }&${B}boldsymbol{= 1 }${B}${B}[6pt]${B}boldsymbol{ y }&${B}boldsymbol{= 2 }${B}end{aligned}`);
+  const arr = boldCells(`${B}begin{array}{c}${B}hline a ${B}${B} ${B}hline b ${B}end{array}`);
+  assert.ok(!arr.includes(`${B}boldsymbol{${B}hline`), '\\hline is kept outside \\boldsymbol');
+  const h = hun(`x &= 1 ${B}${B}int = 2`, false, false);
+  assert.ok(!h.includes(`${B}${B}int${B}limits`), '\\\\int after row break does not receive \\limits');
+});
+
+test('formula editor Shift+Enter (nextRowTeX) ignores = inside braces and nested matrices', () => {
+  const sum = `${B}sum_{i=1}^{n} a_i = 10`;
+  assert.equal(topLevelEq(sum), sum.lastIndexOf('='));
+  const r1 = nextRowTeX(sum);
+  assert.equal(r1.tex, `${B}begin{aligned}${B}sum_{i=1}^{n} a_i &= 10${B}${B}${B}placeholder{}&=${B}placeholder{}${B}end{aligned}`);
+  const r2 = nextRowTeX(`A = ${B}begin{pmatrix}1&2${B}${B}3&4${B}end{pmatrix}`);
+  assert.equal(r2.wrapped, false);
+  assert.ok(r2.tex.startsWith(`${B}begin{aligned}A &= ${B}begin{pmatrix}1&2${B}${B}3&4${B}end{pmatrix}${B}${B}`));
+  const r3 = nextRowTeX(`${B}begin{aligned}A &= ${B}begin{pmatrix}1&2${B}${B}3&4${B}end{pmatrix}${B}end{aligned}`);
+  assert.equal(r3.wrapped, true);
+  assert.equal(r3.boxes, 2);
+});
+
+test('envToTeX strips starred \\tag* and pasted "$5 és $10" stays plain text', () => {
+  assert.equal(X.envToTeX('equation', `x=1 ${B}tag*{(*)}`), 'x=1');
+  const ed = new Editor({ element: document.getElementById('host'), extensions: [StarterKit, X.MathNode], content: '<p></p>' });
+  const tr = ed.state.tr.insertText('Ár: $5 és $10 Ft', 1).setMeta('paste', true);
+  ed.view.dispatch(tr);
+  const nodes = ed.getJSON().content[0].content;
+  assert.equal(nodes.some(n => n.type === 'math'), false, 'currency $5 és $10 must not become math');
   ed.destroy();
 });

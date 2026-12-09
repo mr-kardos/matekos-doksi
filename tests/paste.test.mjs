@@ -87,3 +87,32 @@ test('text copied inside the app is kept exactly as it is', () => {
   const own = '<p data-pm-slice="1 1 []" style="font-size: 12px;color:red">x</p>';
   assert.equal(cleanPastedHTML(own), own);
 });
+
+test('paste sanitization blocks data-num breakout, comment data-pm-slice bypass, and unsafe internal slice payloads', () => {
+  const out = cleanPastedHTML('<ol data-num="x&quot;><img src=https://evil.test/x>"><li>hi</li></ol>');
+  assert.equal(out, '<ol><li><p>hi</p></li></ol>');
+
+  const commentBypass = '<!-- data-pm-slice --><p style="color:red"><img src="https://evil.test/p.png"><a href="javascript:alert(1)">katt</a></p>';
+  assert.equal(cleanPastedHTML(commentBypass), '<p>katt</p>');
+
+  const badSlice = '<p data-pm-slice="1 1 []" onclick="alert(1)" style="font-family:url(javascript:1);color:red"><script>alert(1)</script><img src="https://evil.test/x.png"><a href="javascript:alert(1)">ok</a></p>';
+  const cleaned = cleanPastedHTML(badSlice);
+  assert.ok(!cleaned.includes('<script'), 'strips script in slice');
+  assert.ok(!cleaned.includes('onclick'), 'strips event handler in slice');
+  assert.ok(!cleaned.includes('evil.test'), 'strips external img in slice');
+  assert.ok(!cleaned.includes('javascript:'), 'strips javascript href/style in slice');
+});
+
+test('Word HTML entities, MathML surrogate pairs & text escaping, and alpha vs Roman list detection', async () => {
+  const { wordEquationToTeX, mathmlToTeX } = await import('../src/paste.js');
+  assert.equal(wordEquationToTeX('<m:oMath><m:r><m:t>&alpha; &le; &pi; + 30&deg;</m:t></m:r></m:oMath>'), 'α \\le π + 30^{\\circ}');
+
+  const mml = new DOMParser().parseFromString('<math><mi>𝑥</mi><mtext>50%</mtext></math>', 'text/html');
+  assert.equal(mathmlToTeX(mml.querySelector('math')), '𝑥\\text{50\\%}');
+
+  const wl = sym => `<p class="MsoListParagraph" style="mso-list:l0 level1 lfo1"><span style="mso-list:Ignore">${sym}</span>elem</p>`;
+  assert.equal(cleanPastedHTML(wl('c)')), '<ol data-num="lower-alpha"><li><p>elem</p></li></ol>');
+  assert.equal(cleanPastedHTML(wl('d)')), '<ol data-num="lower-alpha"><li><p>elem</p></li></ol>');
+  assert.equal(cleanPastedHTML(wl('i.')), '<ol data-num="lower-roman"><li><p>elem</p></li></ol>');
+  assert.equal(cleanPastedHTML(wl('II.')), '<ol data-num="upper-roman"><li><p>elem</p></li></ol>');
+});

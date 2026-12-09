@@ -14,7 +14,14 @@ const otCache = new Map();
 const ST_FILE = { normal: 'r', bold: 'b', italic: 'i', bolditalic: 'bi' };
 function otFont(fam, st) {
   const k = fam + '|' + st;
-  if (!otCache.has(k)) otCache.set(k, (async () => { const url = familyFileURL(fam, ST_FILE[st]); if (!url) return null; return parseFont(await (await fetch(url)).arrayBuffer()); })().catch(() => null));
+  if (!otCache.has(k)) {
+    const p = (async () => {
+      const url = familyFileURL(fam, ST_FILE[st]); if (!url) return null;
+      const r = await fetch(url); if (!r.ok) throw new Error('font fetch ' + r.status);
+      return parseFont(await r.arrayBuffer());
+    })().catch(() => { if (otCache.get(k) === p) otCache.delete(k); return null; });
+    otCache.set(k, p);
+  }
   return otCache.get(k);
 }
 const outlineFam = cs => { const f = familyFromCSS(cs.fontFamily); return f && f !== 'bonum' ? f : null; };
@@ -360,7 +367,7 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
 
   // ---- draw ----
   const fin = (...v) => v.every(Number.isFinite);
-  const wm = tpl.wm;
+  const wm = tpl.wm || {};
   const wmImgEl = pagesEl.querySelector('.wm img');
   let wmImage = null;
   if (wm.type === 'image' && wm.img && wmImgEl && wmImgEl.naturalWidth) {
@@ -375,11 +382,13 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
   if (wm.type === 'text' && wm.text && wmSpan && wmSpan.firstChild) {
     const sheet = wmSpan.closest('.page').getBoundingClientRect();
     const old = wmSpan.style.transform; wmSpan.style.transform = 'none';
-    const sb = wmSpan.getBoundingClientRect();
-    range.selectNodeContents(wmSpan.firstChild);
-    const tb = range.getBoundingClientRect();
-    const cs = getComputedStyle(wmSpan);
-    wmSpan.style.transform = old;
+    let sb, tb, cs;
+    try {
+      sb = wmSpan.getBoundingClientRect();
+      range.selectNodeContents(wmSpan.firstChild);
+      tb = range.getBoundingClientRect();
+      cs = getComputedStyle(wmSpan);
+    } finally { wmSpan.style.transform = old; }
     const cx = (sb.left + sb.width / 2 - sheet.left) / scale, cy = (sb.top + sb.height / 2 - sheet.top) / scale;
     const px = (tb.left - sheet.left) / scale, py = (tb.top - sheet.top) / scale + baselineOffset(cs);
     const a = (+wm.angle || 0) * Math.PI / 180;                 // CSS: clockwise, y down
@@ -402,6 +411,7 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
     const href = a.getAttribute('href'); if (!/^(https?|mailto):/i.test(href)) continue;
     for (const r of a.getClientRects()) { if (r.width < 0.5) continue; const q = loc(r.left, r.top); links[q.p].push({ x: q.x, y: q.y, w: pt(r.width), h: pt(r.height), href }); }
   }
+  let failedImages = 0, failedMath = 0;
   for (let i = 0; i < pages; i++) {
     doc.setPage(i + 1);
     const pg = L[i];
@@ -419,16 +429,23 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
       doc.addImage(wmImage.url, wmImage.fmt, (Wp - wmImage.w) / 2, (Hp - wmImage.h) / 2, wmImage.w, wmImage.h, 'wm', 'SLOW');
       doc.setGState(new doc.GState({ opacity: 1 }));
     }
-    for (const b of pg.bg) { if (!fin(b.x, b.y, b.w, b.h)) continue; doc.setFillColor(b.c.r, b.c.g, b.c.b); doc.rect(b.x, b.y, b.w, b.h, 'F'); }
+    for (const b of pg.bg) {
+      if (!fin(b.x, b.y, b.w, b.h)) continue;
+      const alpha = b.c.a != null && b.c.a < 1;
+      if (alpha) { doc.saveGraphicsState(); doc.setGState(new doc.GState({ opacity: b.c.a })); }
+      try { doc.setFillColor(b.c.r, b.c.g, b.c.b); doc.rect(b.x, b.y, b.w, b.h, 'F'); }
+      finally { if (alpha) doc.restoreGraphicsState(); }
+    }
     for (const im of pg.img) {
       if (!fin(im.x, im.y, im.w, im.h)) continue;
+      let saved = false;
       try {
-        if (im.clip || im.op) doc.saveGraphicsState();
+        if (im.clip || im.op) { doc.saveGraphicsState(); saved = true; }
         if (im.op) doc.setGState(new doc.GState({ opacity: im.op }));
         if (im.clip) { if (im.clip.r) doc.roundedRect(im.clip.x, im.clip.y, im.clip.w, im.clip.h, im.clip.r, im.clip.r, null); else doc.rect(im.clip.x, im.clip.y, im.clip.w, im.clip.h, null); doc.clip(); doc.discardPath(); }
         doc.addImage(im.url, im.fmt, im.x, im.y, im.w, im.h, undefined, 'SLOW');
-        if (im.clip || im.op) doc.restoreGraphicsState();
-      } catch (e) { /* skip */ }
+      } catch (e) { failedImages++; console.warn('PDF image failed', e); }
+      finally { if (saved) doc.restoreGraphicsState(); }
     }
     for (const l of pg.line) {
       if (!fin(l.x1, l.y1, l.x2, l.y2, l.w)) continue;
@@ -443,7 +460,13 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
       doc.text(t.s, t.x, t.y);
     }
     for (const p of pg.path) drawOps(doc, p.ops, p.c);
-    for (const m of pg.math) { if (!fin(m.x, m.y, m.w, m.h)) continue; try { await doc.svg(m.el, { x: m.x, y: m.y, width: m.w, height: m.h }); } catch (e) { /* skip */ } }
+    for (const m of pg.math) {
+      if (!fin(m.x, m.y, m.w, m.h)) continue;
+      try { await doc.svg(m.el, { x: m.x, y: m.y, width: m.w, height: m.h }); }
+      catch (e) { failedMath++; console.warn('PDF math SVG failed', e); }
+    }
   }
-  return doc.output('blob');
+  const blob = doc.output('blob');
+  if (failedImages || failedMath) blob.pdfWarnings = { failedImages, failedMath };
+  return blob;
 }

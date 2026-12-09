@@ -83,3 +83,38 @@ test('recently used files: newest first, no duplicates, at most 8', async () => 
   m.forgetRecent('C:\\doksi\\5.mdoksi');
   assert.ok(!m.recentFiles().some(r => r.path.endsWith('\\5.mdoksi')));
 });
+
+test('peekDraft validates without deleting, deleteDraft removes it, and reload preserves recoverable drafts', async () => {
+  crashAll();
+  const W1 = await win(); await W1.m.loadAutosave();
+  await W1.m.shelveDraft({ title: 'Mentendő', doc: docOf(text('fontos')), dirty: true });
+  const id = W1.m.recoverableDrafts().find(d => d.title === 'Mentendő').id;
+  const peeked = await W1.m.peekDraft(id);
+  assert.equal(peeked.title, 'Mentendő');
+  assert.ok(W1.m.recoverableDrafts().some(d => d.id === id), 'peekDraft does not delete the draft');
+
+  // Reload in W1's session: recoverable drafts from other slots remain visible
+  const W1Reload = await win(W1.session);
+  await W1Reload.m.loadAutosave();
+  assert.ok(W1Reload.m.recoverableDrafts().some(d => d.id === id), 'reload preserves recoverable drafts');
+
+  assert.equal(await W1Reload.m.deleteDraft(id), true);
+  assert.equal(await W1Reload.m.peekDraft(id), null);
+});
+
+test('safeName guards Windows reserved names, parseDocumentFile handles UTF-8 BOM, and desktop-only functions fail cleanly in browser', async () => {
+  const { m } = await win();
+  assert.equal(m.safeName('CON'), 'CON_');
+  assert.equal(m.safeName('nul. '), 'nul_');
+  assert.equal(m.safeName('COM1'), 'COM1_');
+  assert.equal(m.safeName('lpt9'), 'lpt9_');
+  assert.equal(m.safeName('Dolgozat 1.'), 'Dolgozat 1');
+
+  const parsed = m.parseDocumentFile('\uFEFF' + m.documentJSON({ title: 'BOM teszt', doc: docOf(text('ok')) }));
+  assert.equal(parsed.title, 'BOM teszt');
+  assert.throws(() => m.parseDocumentFile('\uFEFF{"app":"matekos-doksi","v":999}'), /újabb változata/);
+
+  await assert.rejects(() => m.saveDocument({ title: 'x' }, false), /asztali/);
+  await assert.rejects(() => m.savePdfBlob(new Blob([]), 'x'), /asztali/);
+  await assert.rejects(() => m.openNewWindow(), /asztali/);
+});

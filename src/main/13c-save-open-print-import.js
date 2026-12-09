@@ -11,15 +11,20 @@ async function makePdf() {
     showSpell(editor.view);
   }
 }
+let savingDoc = false;
 async function doSave(saveAs) {
+  if (savingDoc) return;
+  savingDoc = true;
   closePops();
-  if (isMathEditorOpen()) applyMathEditor();
+  flushFormulaEditorIfOpen();
+  if (typeof flushHF === 'function') flushHF();
   const seq = editSeq;                  // changes made while the save dialog is open are not in this save
   try {
     const msg = await saveDocument(docData(), saveAs);
     if (msg === 'Mentve') { titleFromFile(); dirty = editSeq !== seq; saveSoon(); setStatus(); }
     else flash(msg);
   } catch (e) { alertBox('A mentés nem sikerült: ' + errText(e)); setStatus(); }
+  finally { savingDoc = false; }
 }
 /** Formulas with a TeX error are left out of the PDF: say so first (Mégse: the first one is shown). */
 async function brokenFormulasOk() {
@@ -35,19 +40,45 @@ async function brokenFormulasOk() {
   }
   return ok;
 }
+/** Preflight checks before PDF export / printing: unresolved comments, narrow margins (< 5 mm), header/footer overflow. */
+async function preflightOk() {
+  const issues = [];
+  const openCmts = (docComments || []).filter(c => !c.done).length;
+  if (openCmts) issues.push(openCmts === 1 ? '1 megoldatlan megjegyzés van a dokumentumban' : `${openCmts} megoldatlan megjegyzés van a dokumentumban`);
+  const m = (tpl && tpl.margins) || {};
+  if (['top', 'bottom', 'left', 'right'].some(k => Number(m[k]) < 5)) issues.push('legalább egy margó 5 mm-nél keskenyebb (nyomtatáskor levágódhat)');
+  const hfWarn = typeof getHFOverflow === 'function' ? (getHFOverflow() || []) : [];
+  if (hfWarn.length) issues.push(...hfWarn);
+  if (!issues.length) return true;
+  return confirmBox('Nyomtatás / PDF előtti figyelmeztetés: ' + issues.join('; ') + '. Folytatod?', 'Folytatás');
+}
+function notifyPdfWarnings(blob) {
+  const w = blob && blob.pdfWarnings;
+  if (!w) return;
+  const parts = [];
+  if (w.failedMath) parts.push(`${w.failedMath} képlet`);
+  if (w.failedImages) parts.push(`${w.failedImages} kép`);
+  if (parts.length) toast(`Figyelem: ${parts.join(' és ')} nem került át a PDF-be.`);
+}
 async function doPdf() {
   closePops();
+  flushFormulaEditorIfOpen();
+  if (typeof flushHF === 'function') flushHF();
   if (!await brokenFormulasOk()) return;
+  if (!await preflightOk()) return;
   busy('PDF készítése…');
-  try { await updateTOC(false); const blob = await makePdf(); busy(''); flash(await savePdfBlob(blob, docTitle())); }
+  try { await updateTOC(false); const blob = await makePdf(); busy(''); flash(await savePdfBlob(blob, docTitle())); notifyPdfWarnings(blob); }
   catch (e) { busy(''); flash('A PDF elkészítése nem sikerült: ' + errText(e)); }
 }
 async function doPrint() {
   closePops();
+  flushFormulaEditorIfOpen();
+  if (typeof flushHF === 'function') flushHF();
   if (!await brokenFormulasOk()) return;
+  if (!await preflightOk()) return;
   // the exact PDF opens in the system PDF viewer, which prints it at true paper size
   busy('Nyomtatás előkészítése…');
-  try { await updateTOC(false); const blob = await makePdf(); busy(''); flash(await printPdfBlob(blob, docTitle())); }
+  try { await updateTOC(false); const blob = await makePdf(); busy(''); flash(await printPdfBlob(blob, docTitle())); notifyPdfWarnings(blob); }
   catch (e) { busy(''); flash('A nyomtatás nem sikerült: ' + errText(e)); }
 }
 function openedDocument(r) {
@@ -55,6 +86,7 @@ function openedDocument(r) {
   const refuse = e => { alertBox(e instanceof DocumentError ? e.message : 'Ez a fájl nem Matekos Doksi dokumentum.'); return false; };
   if (r.error) return refuse(r.error);
   try { checkDocument(r.data); } catch (e) { return refuse(e); }        // before anything of the open document changes
+  if (typeof discardHF === 'function') discardHF();
   setCurrentPath(r.path && /\.mdoksi$/i.test(r.path) ? r.path : null);
   loadData(r.data);
   $('#docTitle').value = titleOfFile(r.name) || r.data.title || 'Névtelen dokumentum';   // the file's own name
@@ -68,7 +100,9 @@ async function doOpen() {
   if (dirty && editedNow && !await confirmBox('A nem mentett módosítások elvesznek. Megnyitsz egy másik dokumentumot?', 'Megnyitás')) return false;
   try {
     const r = await openDocumentFile(); if (!r) return false;
-    if (!r.error && dirty && !editedNow && await shelveDraft(autoValue())) toast('Az előző, nem mentett dokumentum megmaradt – a kezdőképernyőn állítható vissza.');   // only once a file was really chosen
+    let valid = false;
+    if (!r.error) { try { checkDocument(r.data); valid = true; } catch (e) { valid = false; } }
+    if (valid && dirty && !editedNow && await shelveDraft(autoValue())) toast('Az előző, nem mentett dokumentum megmaradt – a kezdőképernyőn állítható vissza.');   // only once the new file validated
     return openedDocument(r);
   }
   catch (e) { toast('A fájl nem nyitható meg: ' + errText(e)); return false; }
@@ -94,7 +128,8 @@ async function openPath(p) {
 async function newDocument() {
   closePops();
   if (!await okToReplace('Új dokumentumot kezdesz. A mostani nem mentett módosításai elvesznek. Folytatod?', 'Új dokumentum')) return false;
-  tpl = startTpl(); customTpl = null; docComments = []; docToc = null; $('#docTitle').value = 'Névtelen dokumentum'; setCurrentPath(null);
+  if (typeof discardHF === 'function') discardHF();
+  tpl = startTpl(); customTpl = null; docComments = []; docToc = null; docColors = []; refreshPickers(); $('#docTitle').value = 'Névtelen dokumentum'; setCurrentPath(null);
   editor.commands.setContent('<p></p>'); fillPanel(); applyTpl(true); resetTplHistory();
   dirty = false; editedNow = false; sessionOpen = true; setStatus(); saveSoon();
   showHome(false); editor.commands.focus();
@@ -107,13 +142,15 @@ async function doImportDocx() {
   let picked;
   try { picked = await pickDocx(); } catch (e) { toast('A fájl nem nyitható meg: ' + errText(e)); return; }
   if (!picked) return;
-  if (dirty && !editedNow && await shelveDraft(autoValue())) toast('Az előző, nem mentett dokumentum megmaradt – a kezdőképernyőn állítható vissza.');
   busy('Word-dokumentum importálása…');
   try {
     const r = await importDocx(picked.buf);
+    if (dirty && !editedNow && await shelveDraft(autoValue())) toast('Az előző, nem mentett dokumentum megmaradt – a kezdőképernyőn állítható vissza.');
+    if (typeof discardHF === 'function') discardHF();
     // the document gets the selected template (fonts, sizes, paragraph styles) – with the Word file's paper size
     // (always upright) and margins, so the lines and pages break as in Word
-    setCurrentPath(null);
+    setCurrentPath(null); customTpl = null; docComments = []; docToc = null; docColors = []; refreshPickers();
+    tpl = normalizeTpl(JSON.parse(JSON.stringify(tpl)));
     $('#docTitle').value = picked.name.replace(/\.docx$/i, '');
     editor.commands.setContent(r.doc, { emitUpdate: false });
     if (r.page) {

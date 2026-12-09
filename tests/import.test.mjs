@@ -92,3 +92,30 @@ test('the page: paper and margins from Word, always upright', async () => {
   const r = await importDocx(await docx(p(t('x')), { sect: '<w:sectPr><w:pgSz w:w="11906" w:h="8391" w:orient="landscape"/><w:pgMar w:top="1134" w:bottom="1134" w:left="851" w:right="851"/></w:sectPr>' }));
   assert.deepEqual(r.page, { page: 'A5', pageW: 148, pageH: 210, margins: { top: 20, bottom: 20, left: 15, right: 15 } });
 });
+
+test('OMML handles subscripted functions (log_2), binomials (noBar), and escaped % in text runs', async () => {
+  const log2 = '<m:oMath><m:func><m:fName><m:sSub><m:e><m:r><m:t>log</m:t></m:r></m:e><m:sub><m:r><m:t>2</m:t></m:r></m:sub></m:sSub></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:oMath>';
+  const binom = '<m:oMath><m:d><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>n</m:t></m:r></m:num><m:den><m:r><m:t>k</m:t></m:r></m:den></m:f></m:e></m:d></m:oMath>';
+  const pct = '<m:oMath><m:r><m:rPr><m:nor/></m:rPr><m:t>ha 50%</m:t></m:r></m:oMath>';
+  const r = await importDocx(await docx(`<w:p>${log2}</w:p><w:p>${binom}</w:p><w:p>${pct}</w:p>`));
+  assert.equal(r.doc.content[0].content[0].attrs.tex, '{\\log}_{2} x');
+  assert.equal(r.doc.content[1].content[0].attrs.tex, '\\binom{n}{k}');
+  assert.equal(r.doc.content[2].content[0].attrs.tex, '\\text{ha 50\\%}');
+});
+
+test('DOCX resolves ../ relative paths, keeps borders on empty tblBorders, and rejects malformed XML cleanly', async () => {
+  const z = new JSZip();
+  const tbl = '<w:tbl><w:tblPr><w:tblBorders/></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>cella</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+  z.file('word/document.xml', `<?xml version="1.0"?><w:document ${NS}><w:body>${p(inline('rIdRel', 60))}${tbl}</w:body></w:document>`);
+  z.file('word/_rels/document.xml.rels', `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rel('rIdRel', '../media/a.png')}</Relationships>`);
+  z.file('media/a.png', PNG, { base64: true });
+  const r = await importDocx(await z.generateAsync({ type: 'uint8array' }));
+  assert.equal(r.report.images, 1, 'resolves ../media/a.png outside word/');
+  const cell = flat(r.doc).find(n => n.type === 'tableCell');
+  assert.notEqual(cell.attrs.borderWidth, 0, 'empty <w:tblBorders/> keeps default borders');
+
+  const badZ = new JSZip();
+  badZ.file('word/document.xml', '<w:document><unclosed>');
+  const badBuf = await badZ.generateAsync({ type: 'uint8array' });
+  await assert.rejects(() => importDocx(badBuf), /XML-tartalma sérült/);
+});

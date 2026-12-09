@@ -5,6 +5,7 @@
 // pictures (as files next to the .tex – the caller puts them into a .zip), the paper size and margins.
 // Not kept (they have no plain LaTeX counterpart worth guessing): fonts, sizes, spacing, line shading, comments,
 // header / footer, freely placed objects (they are put in the text where they are anchored).
+import { cleanTeX, boldCells } from './math.js';
 
 const SPECIAL = { '\\': '\\textbackslash{}', '{': '\\{', '}': '\\}', $: '\\$', '&': '\\&', '#': '\\#', '^': '\\textasciicircum{}', _: '\\_', '%': '\\%', '~': '\\textasciitilde{}', '\u00a0': '~' };
 /* Unicode math signs, Greek letters and symbols -> LaTeX commands (pdfLaTeX cannot take them as characters; the
@@ -18,8 +19,10 @@ const UNI = (() => {
     '\u2192': '\\to', '\u2190': '\\leftarrow', '\u2194': '\\leftrightarrow', '\u21d2': '\\Rightarrow', '\u21d0': '\\Leftarrow', '\u21d4': '\\Leftrightarrow', '\u2191': '\\uparrow', '\u2193': '\\downarrow', '\u21a6': '\\mapsto',
     '\u2208': '\\in', '\u2209': '\\notin', '\u220b': '\\ni', '\u2282': '\\subset', '\u2286': '\\subseteq', '\u2283': '\\supset', '\u2287': '\\supseteq', '\u2284': '\\not\\subset', '\u222a': '\\cup', '\u2229': '\\cap', '\u2205': '\\emptyset', '\u2216': '\\setminus',
     '\u2200': '\\forall', '\u2203': '\\exists', '\u2204': '\\nexists', '\u2227': '\\wedge', '\u2228': '\\vee', '\u221a': '\\surd', '\u2211': '\\sum', '\u220f': '\\prod', '\u222b': '\\int', '\u2202': '\\partial', '\u2207': '\\nabla',
-    '\u2220': '\\angle', '\u22a5': '\\perp', '\u2225': '\\parallel', '\u25b3': '\\triangle', '\u223c': '\\sim', '\u2245': '\\cong', '\u221d': '\\propto', '\u2234': '\\therefore', '\u2295': '\\oplus', '\u2297': '\\otimes', '\u2135': '\\aleph', '\u2223': '\\mid',
-    '\u2032': '{}^{\\prime}', '\u2033': '{}^{\\prime\\prime}', '\u211d': '\\mathbb{R}', '\u2115': '\\mathbb{N}', '\u2124': '\\mathbb{Z}', '\u211a': '\\mathbb{Q}', '\u2102': '\\mathbb{C}', '\u22ef': '\\cdots', '\u27e8': '\\langle', '\u27e9': '\\rangle', '\u3008': '\\langle', '\u3009': '\\rangle',
+    '\u2220': '\\angle', '\u2221': '\\measuredangle', '\u22a5': '\\perp', '\u2225': '\\parallel', '\u25b3': '\\triangle', '\u223c': '\\sim', '\u2245': '\\cong', '\u221d': '\\propto', '\u2234': '\\therefore', '\u2295': '\\oplus', '\u2297': '\\otimes', '\u2135': '\\aleph', '\u2223': '\\mid', '\u2224': '\\nmid',
+    '\u00b0': '{}^{\\circ}', '\u00b7': '\\cdot', '\u2218': '\\circ', '\u00ac': '\\neg', '\u2016': '\\|', '\u226a': '\\ll', '\u226b': '\\gg', '\u222c': '\\iint', '\u222d': '\\iiint', '\u222e': '\\oint', '\u22c3': '\\bigcup', '\u22c2': '\\bigcap',
+    '\u230a': '\\lfloor', '\u230b': '\\rfloor', '\u2308': '\\lceil', '\u2309': '\\rceil',
+    '\u2032': '{}^{\\prime}', '\u2033': '{}^{\\prime\\prime}', '\u2034': '{}^{\\prime\\prime\\prime}', '\u211d': '\\mathbb{R}', '\u2115': '\\mathbb{N}', '\u2124': '\\mathbb{Z}', '\u211a': '\\mathbb{Q}', '\u2102': '\\mathbb{C}', '\u22ef': '\\cdots', '\u27e8': '\\langle', '\u27e9': '\\rangle', '\u3008': '\\langle', '\u3009': '\\rangle',
     '\u27a4': '\\blacktriangleright', '\u25b6': '\\blacktriangleright', '\u25ba': '\\blacktriangleright', '\u27a2': '\\blacktriangleright', '\u2713': '\\checkmark', '\u2714': '\\checkmark', '\u2717': '\\times', '\u25a0': '\\blacksquare', '\u25aa': '\\blacksquare',
     '\u25a1': '\\square', '\u2610': '\\square', '\u2612': '\\boxtimes', '\u2611': '\\boxtimes', '\u25e6': '\\circ', '\u25cf': '\\bullet', '\u2605': '\\bigstar', '\u25ca': '\\lozenge', '\u2044': '/' });
   return m;
@@ -60,16 +63,22 @@ function makeWriter(opts) {
     const g = `\\includegraphics[${wcm ? `width=${wcm}cm` : 'width=0.5\\linewidth'},keepaspectratio]{${name}}`;
     return n.attrs.wrap === 'inl' ? g : `\n\n{\\centering ${g}\\par}\n\n`;
   };
-  const math = tex => {
-    let t = String(tex || '').trim(); if (!t) return '';
+  const HUN_TRIG = { arctan: 'arctg', arccot: 'arcctg', tan: 'tg', cot: 'ctg' };
+  const math = (tex, marks) => {
+    let t = cleanTeX(tex).trim(); if (!t) return '';
     // the same Hungarian notation as on the page (template settings): tg / ctg, decimal comma without a space
-    if (opts.hunTrig) t = t.replace(/\\arctan(?![a-zA-Z])/g, '\\arctg').replace(/\\arccot(?![a-zA-Z])/g, '\\arcctg').replace(/\\tan(?![a-zA-Z])/g, '\\tg').replace(/\\cot(?![a-zA-Z])/g, '\\ctg');
+    if (opts.hunTrig) t = t.replace(/(\\+)(arctan|arccot|tan|cot)(?![a-zA-Z])/g, (m, bs, fn) => bs.length % 2 === 1 ? bs + HUN_TRIG[fn] : m);
     if (opts.decComma) t = t.replace(/(\d),(?=\d)/g, '$1{,}');
-    t = uniMath(t);
+    t = uniMath(t).replace(/\^\{\s*(?:\{\})?\^\{\\circ\}\s*\}/g, '^{\\circ}');
+    const bold = (marks || []).some(m => m.type === 'bold');
+    if (bold) t = '\\boldsymbol{' + boldCells(t) + '}';
     // every formula of the app is written in the display size inside the line (as on the page)
-    return opts.displayInline ? `$\\displaystyle ${t}$` : `$${t}$`;
+    let out = opts.displayInline ? `$\\displaystyle ${t}$` : `$${t}$`;
+    const ts = (marks || []).find(m => m.type === 'textStyle'), col = ts && ts.attrs && hexColor(ts.attrs.color);
+    if (col && col !== '000000' && col !== '111111') out = `\\textcolor[HTML]{${col}}{${out}}`;
+    return out;
   };
-  function inline(nodes, para) {
+  function inline(nodes, para, inCell = false) {
     let out = '';
     const hasRightTab = para && Array.isArray(para.attrs && para.attrs.tabStops) && para.attrs.tabStops.some(s => s.align === 'right');
     const lastTab = (nodes || []).map(n => n.type).lastIndexOf('tab');
@@ -85,24 +94,27 @@ function makeWriter(opts) {
         if (mk('bold')) t = `\\textbf{${t}}`;
         const ts = mk('textStyle'), col = ts && ts.attrs && hexColor(ts.attrs.color);
         if (col && col !== '000000' && col !== '111111') t = `\\textcolor[HTML]{${col}}{${t}}`;
+        const hl = mk('highlight'), hlCol = hl && hl.attrs && hexColor(hl.attrs.color);
+        if (hlCol) t = `\\colorbox[HTML]{${hlCol}}{${t}}`;
         if (ts && ts.attrs && ts.attrs.textTransform === 'uppercase') t = `\\MakeUppercase{${t}}`;
         const ln = mk('link');
         if (ln && ln.attrs && /^(https?:|mailto:)/i.test(ln.attrs.href || '')) t = `\\href{${String(ln.attrs.href).replace(/[\\{}%#]/g, c => '\\' + c)}}{${t}}`;
         out += t;
-      } else if (n.type === 'math') out += math(n.attrs && n.attrs.tex);
-      else if (n.type === 'hardBreak') out += '\\\\\n';
+      } else if (n.type === 'math') out += math(n.attrs && n.attrs.tex, n.marks);
+      else if (n.type === 'hardBreak') out += inCell ? '\\newline ' : '\\\\\n';
       else if (n.type === 'tab') out += hasRightTab && i === lastTab ? ((para.attrs.tabStops.find(s => s.align === 'right') || {}).leader === 'dot' ? '\\dotfill ' : '\\hfill ') : '\\quad ';
       else if (n.type === 'image') out += image(n);
     });
     return out;
   }
-  function paragraph(n) {
-    const body = inline(n.content, n).trim();
+  function paragraph(n, inCell = false) {
+    const body = inline(n.content, n, inCell).trim();
     if (!body) return '\\medskip\n';
     const al = n.attrs && n.attrs.textAlign;
     if (n.type === 'heading') {
       const cmd = ['section', 'section', 'subsection', 'subsubsection'][Math.min(3, (n.attrs && n.attrs.level) || 1)];
-      const plain = inline((n.content || []).filter(c => c.type === 'text'), n).trim() || body;
+      const plainText = (n.content || []).filter(c => c.type === 'text').map(c => escTeX(c.text)).join('').trim();
+      const plain = plainText || `\\texorpdfstring{${body}}{${escTeX((n.content || []).map(c => c.type === 'math' ? (c.attrs?.tex || '') : (c.text || '')).join(' ').trim())}}`;
       return `\\${cmd}*{${body}}\n\\addcontentsline{toc}{${cmd}}{${plain}}\n`;
     }
     if (al === 'center') return `\\begin{center}\n${body}\n\\end{center}\n`;
@@ -110,7 +122,7 @@ function makeWriter(opts) {
     if (al === 'left') return `{\\raggedright ${body}\\par}\n`;
     return body + '\n';
   }
-  function list(n, start, sty) {
+  function list(n, start, sty, inCell = false) {
     const ordered = n.type === 'orderedList', env = ordered ? 'enumerate' : 'itemize';
     const o = [];
     if (ordered) { o.push(`label=${ordinalLabel(sty)}`); if (start !== 1) o.push(`start=${start}`); }
@@ -118,12 +130,16 @@ function makeWriter(opts) {
     let out = `\\begin{${env}}${o.length ? `[${o.join(', ')}]` : ''}\n`;
     for (const it of n.content || []) {
       const kids = it.content || [];
-      if (it.attrs && it.attrs.ghost) { out += blocks(kids.filter(c => /List$/.test(c.type))); continue; }
-      out += '\\item ' + blocks(kids).replace(/^\\medskip\n/, '').trim() + '\n';
+      if (it.attrs && it.attrs.ghost) {
+        const sub = blocks(kids.filter(c => /List$/.test(c.type)), inCell).trim();
+        if (sub) out += '\\item[] ' + sub + '\n';
+        continue;
+      }
+      out += '\\item ' + blocks(kids, inCell).replace(/^\\medskip\n/, '').trim() + '\n';
     }
     return out + `\\end{${env}}\n`;
   }
-  function cellText(cell) { return blocks(cell.content || []).trim().replace(/\n{2,}/g, '\n\n').replace(/\\medskip\n?/g, ''); }
+  function cellText(cell) { return blocks(cell.content || [], true).trim().replace(/\n{2,}/g, '\n\n').replace(/\\medskip\n?/g, ''); }
   function table(n) {
     const rows = n.content || [];
     const cells = rows.flatMap(r => r.content || []);
@@ -135,15 +151,37 @@ function makeWriter(opts) {
     const w = colW(1);
     const spec = bare ? Array(cols).fill(`p{${w}}`).join('') : '|' + Array(cols).fill(`p{${w}}`).join('|') + '|';
     let out = `\n\\noindent\\begin{tabular}{${spec}}\n${bare ? '' : '\\hline\n'}`;
-    const covered = {};                                     // row -> set of columns taken by a cell merged from above
+    const covered = {};                                     // row -> Map(col -> span (or 0 for continuation cols))
     rows.forEach((r, ri) => {
       const parts = []; let col = 0;
-      const skip = () => { while (covered[ri] && covered[ri].has(col)) { parts.push(''); col++; } };
+      const skip = () => {
+        while (covered[ri] && covered[ri].has(col)) {
+          const sp = covered[ri].get(col);
+          if (sp > 1) {
+            parts.push(`\\multicolumn{${sp}}{${bare ? '' : (parts.length ? '' : '|')}c${bare ? '' : '|'}}{}`);
+            col += sp;
+          } else {
+            parts.push('');
+            col++;
+          }
+        }
+      };
       for (const c of r.content || []) {
         skip();
         const span = (c.attrs && c.attrs.colspan) || 1, rspan = (c.attrs && c.attrs.rowspan) || 1;
         let t = cellText(c).replace(/\n\n/g, '\\par ').replace(/\n/g, ' ');
-        if (rspan > 1) { usedPkgs.add('multirow'); t = `\\multirow{${rspan}}{=}{${t}}`; for (let k = 1; k < rspan; k++) { (covered[ri + k] ||= new Set()); for (let s = 0; s < span; s++) covered[ri + k].add(col + s); } }
+        const bg = c.attrs && hexColor(c.attrs.background);
+        const cellBg = bg && bg !== 'FFFFFF' ? `\\cellcolor[HTML]{${bg}}` : '';
+        if (rspan > 1) {
+          usedPkgs.add('multirow');
+          t = `\\multirow{${rspan}}{=}{${t}}`;
+          for (let k = 1; k < rspan; k++) {
+            const mp = (covered[ri + k] ||= new Map());
+            mp.set(col, span);
+            for (let s = 1; s < span; s++) mp.set(col + s, 0);
+          }
+        }
+        t = cellBg + t;
         if (span > 1) t = `\\multicolumn{${span}}{${bare ? '' : (parts.length ? '' : '|')}p{\\dimexpr ${(span / cols).toFixed(4)}\\linewidth-2\\tabcolsep${bare ? '' : `-${2 * span}\\arrayrulewidth`}\\relax}${bare ? '' : '|'}}{${t}}`;
         parts.push(t); col += span;
       }
@@ -163,7 +201,7 @@ function makeWriter(opts) {
     });
     return out + '\\end{tabular}\n\n';
   }
-  function blocks(nodes) {
+  function blocks(nodes, inCell = false) {
     const ends = {}; let out = '';
     for (const n of nodes || []) {
       if (n.type === 'orderedList') {
@@ -171,14 +209,14 @@ function makeWriter(opts) {
         let real = 0; for (const it of n.content || []) if (!(it.attrs && it.attrs.ghost)) real++;
         const start = n.attrs && n.attrs.cont ? (ends[sty] ?? 0) + 1 : ((n.attrs && n.attrs.start) ?? 1);
         ends[sty] = start + real - 1;
-        out += list(n, start, sty);
-      } else if (n.type === 'bulletList') out += list(n, 1, null);
+        out += list(n, start, sty, inCell);
+      } else if (n.type === 'bulletList') out += list(n, 1, null, inCell);
       else if (n.type === 'paragraph' || n.type === 'heading') {
         if (n.attrs && n.attrs.toc) { if (!opts.tocDone) { opts.tocDone = true; out += '\\tableofcontents\n\n'; } continue; }
-        out += paragraph(n) + '\n';
+        out += paragraph(n, inCell) + '\n';
       } else if (n.type === 'table') out += table(n);
       else if (n.type === 'pageBreak') out += '\\newpage\n\n';
-      else if (n.content) out += blocks(n.content);
+      else if (n.content) out += blocks(n.content, inCell);
     }
     return out;
   }
@@ -203,7 +241,8 @@ export function exportLatex(doc, title, tpl = {}) {
   const paper = PAPER[tpl.page] ? PAPER[tpl.page] : `paperwidth=${+tpl.pageW || 210}mm,paperheight=${+tpl.pageH || 297}mm`;
   const geo = [paper, `top=${+m.top || 25}mm`, `bottom=${+m.bottom || 25}mm`, `left=${+m.left || 25}mm`, `right=${+m.right || 25}mm`].join(',');
   const pkgs = ['ulem', 'multirow'].filter(p => w.usedPkgs.has(p)).map(p => p === 'ulem' ? '\\usepackage[normalem]{ulem}' : '\\usepackage{multirow}');
-  const tex = `% ${title || 'Matekos Doksi dokumentum'} – Matekos Doksi LaTeX-exportálás
+  const safeTitle = String(title || 'Matekos Doksi dokumentum').replace(/[\r\n]+/g, ' ');
+  const tex = `% ${safeTitle} – Matekos Doksi LaTeX-exportálás
 % Fordítás: pdflatex, xelatex vagy lualatex (Overleafen is).
 \\documentclass[12pt]{article}
 \\usepackage{iftex}
@@ -215,7 +254,8 @@ export function exportLatex(doc, title, tpl = {}) {
 \\fi
 \\usepackage[magyar]{babel}
 \\usepackage[${geo}]{geometry}
-\\usepackage{amsmath,amssymb}
+\\usepackage[intlimits]{amsmath}
+\\usepackage{amssymb}
 \\usepackage[table]{xcolor}
 \\usepackage{graphicx}
 \\usepackage{enumitem}
