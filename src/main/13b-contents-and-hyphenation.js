@@ -18,24 +18,26 @@ const lastTab = content => { let k = -1; (content || []).forEach((c, i) => { if 
 const beforeTab = content => { const k = lastTab(content); return k < 0 ? (content || []) : content.slice(0, k); };
 const textMarks = content => { const t = (content || []).find(c => c.type === 'text'); return t && t.marks ? t.marks : null; };
 const markAll = (content, marks) => content.map(c => { if (c.type !== 'text') return c; const { marks: _m, ...rest } = c; return marks && marks.length ? { ...rest, marks } : rest; });
-/** The headings: {level, content (inline JSON), sig, page}. */
+/** The headings: {level, content (inline JSON), sig, page} – also inside tables / two-column layouts. */
 function tocEntries() {
   const g = geometry(tpl), dom = editor.view.dom, top0 = dom.getBoundingClientRect().top, out = [];
-  editor.state.doc.forEach((n, pos) => {
+  editor.state.doc.descendants((n, pos) => {
     if (n.type.name !== 'heading') return;
     const content = [];
     n.forEach(c => { if (c.isText) content.push({ type: 'text', text: c.text }); else if (c.type.name === 'math') content.push(c.toJSON()); else if (c.type.name === 'tab') content.push({ type: 'text', text: ' ' }); });
-    const sig = tocSig(content); if (!sig) return;
+    const sig = tocSig(content); if (!sig) return false;
     let pg = 0; try { pg = Math.max(0, Math.floor(((editor.view.coordsAtPos(pos + 1).top - top0) / scale + g.mt) / g.P)); } catch (e) { /* not laid out yet */ }
     out.push({ level: n.attrs.level, content, sig, page: String(pg + (+tpl.startPage || 1)) });
+    return false;
   });
   return out;
 }
+const tocWidthCm = () => Math.round((geometry(tpl).colW || editor.view.dom.clientWidth) / CM_PX * 100) / 100;
 /** The lines of the table of contents. A line that already exists keeps its own text, look and paragraph settings
- *  (only its page number is renewed – and its text, when its heading was renamed); a new line takes the look of an
- *  existing line of the same level. */
+ *  (only its page number and right tab stop width are renewed – and its text, when its heading was renamed); a new
+ *  line takes the look of an existing line of the same level. */
 function tocLines(olds = []) {
-  const entries = tocEntries(), width = Math.round(editor.view.dom.clientWidth / CM_PX * 100) / 100;
+  const entries = tocEntries(), width = tocWidthCm(), look = tocLook();
   const srcOf = o => o.attrs.tocSrc || tocSig(beforeTab(o.toJSON().content));
   // 1. the same heading text (in order), 2. the remaining ones of the same level, keeping the order
   const used = new Set(), match = entries.map(() => -1);
@@ -55,9 +57,9 @@ function tocLines(olds = []) {
       let before = k < 0 ? c : c.slice(0, k);
       const after = k < 0 ? [] : c.slice(k + 1), numMarks = textMarks(after);
       if (!old || tocSig(before) !== e.sig && srcOf(old) !== e.sig) before = markAll(e.content, textMarks(before));   // new line, or the heading was renamed
-      return { ...j, attrs: { ...j.attrs, toc: e.level, tocSrc: e.sig }, content: [...before, { type: 'tab' }, { type: 'text', text: e.page, ...(numMarks ? { marks: numMarks } : {}) }] };
+      return { ...j, attrs: { ...j.attrs, toc: e.level, tocSrc: e.sig, tabStops: tocTabs(width, look) }, content: [...before, { type: 'tab' }, { type: 'text', text: e.page, ...(numMarks ? { marks: numMarks } : {}) }] };
     }
-    const lvl = e.level, look = tocLook();
+    const lvl = e.level;
     return { type: 'paragraph', attrs: { toc: lvl, tocSrc: e.sig, tabStops: tocTabs(width, look), indentLeft: tocIndent(lvl, look), spaceBefore: lvl === 1 ? 4 : 0, spaceAfter: 1, keepNext: false },
       content: [...markAll(e.content, lvl === 1 && look.bold ? [{ type: 'bold' }] : null), { type: 'tab' }, { type: 'text', text: e.page }] };
   });
@@ -69,7 +71,7 @@ const tocTabs = (width, look) => JSON.stringify([{ pos: width, align: 'right', .
 /** A new look for the existing lines: their indent, the fill to the number and the bold main headings (the rest stays). */
 function restyleTOC() {
   const run = tocRun(); if (!run) return;
-  const look = tocLook(), width = Math.round(editor.view.dom.clientWidth / CM_PX * 100) / 100, tr = editor.state.tr, bold = editor.schema.marks.bold;
+  const look = tocLook(), width = tocWidthCm(), tr = editor.state.tr, bold = editor.schema.marks.bold;
   run.nodes.forEach((n, k) => {
     let pos = run.from; for (let j = 0; j < k; j++) pos += run.nodes[j].nodeSize;
     const lvl = n.attrs.toc;
@@ -81,28 +83,37 @@ function restyleTOC() {
   });
   editor.view.dispatch(tr);
 }
+let tocBusy = false;
 /** Insert the table of contents before the block the cursor is in – or refresh the one the document has.
  *  The page numbers are worked out again until they stop changing (the table itself may push the text on). */
 async function updateTOC(byUser) {
-  if (hfEd) return;
+  if (hfEd || tocBusy) return;
   let run = tocRun();
   if (!run && !byUser) return;
   if (!tocEntries().length) { if (byUser) toast('Nincs címsor a dokumentumban – a tartalomjegyzék a Főcím, Cím és Alcím stílusú bekezdésekből készül.'); return; }
-  let changed = false;
-  for (let round = 0; round < 4; round++) {
-    run = tocRun();
-    const lines = tocLines(run ? run.nodes : []);
-    const st = editor.state, same = run && JSON.stringify(run.json) === JSON.stringify(lines.map(l => st.schema.nodeFromJSON(l).toJSON()));
-    if (same) break;
-    const nodes = lines.map(l => st.schema.nodeFromJSON(l));
-    let from, to;
-    if (run) { from = run.from; to = run.to; }
-    else { const $f = st.selection.$from; from = to = $f.depth ? $f.before(1) : 0; }
-    editor.view.dispatch(st.tr.replaceWith(from, to, nodes));
-    changed = true;
-    await ready();
-  }
-  if (byUser) toast(changed ? 'A tartalomjegyzék elkészült / frissült.' : 'A tartalomjegyzék naprakész.');
+  tocBusy = true;
+  const wasDirty = dirty, wasEdited = editedNow, prevSeq = editSeq;
+  try {
+    if (byUser) try { editor.view.dispatch(closeHistory(editor.state.tr)); } catch (e) { /* ignore */ }
+    let changed = false;
+    for (let round = 0; round < 4; round++) {
+      run = tocRun();
+      const lines = tocLines(run ? run.nodes : []);
+      const st = editor.state, same = run && JSON.stringify(run.json) === JSON.stringify(lines.map(l => st.schema.nodeFromJSON(l).toJSON()));
+      if (same) break;
+      const nodes = lines.map(l => st.schema.nodeFromJSON(l));
+      let from, to;
+      if (run) { from = run.from; to = run.to; }
+      else { const $f = st.selection.$from; from = to = $f.depth ? $f.before(1) : 0; }
+      const tr = st.tr.replaceWith(from, to, nodes);
+      if (!byUser) tr.setMeta('addToHistory', false);
+      editor.view.dispatch(tr);
+      changed = true;
+      await ready();
+    }
+    if (!byUser && !wasDirty) { dirty = false; editedNow = wasEdited; editSeq = prevSeq; setStatus(); }
+    if (byUser) toast(changed ? 'A tartalomjegyzék elkészült / frissült.' : 'A tartalomjegyzék naprakész.');
+  } finally { tocBusy = false; }
 }
 
 /* ---------------- automatic hyphenation (template: "Automatikus elválasztás") ----------------
@@ -162,16 +173,18 @@ function lineStartPoints(p, set, add) {
     } else if (n.previousSibling && n.previousSibling.nodeType === 1 && n.previousSibling.classList.contains('shy')) return;   // the rest of a word already broken here
     while (s < n.data.length && /\s/.test(n.data[s])) s++;
     if (s > 0 && /[\p{L}\p{N}\u00AD-]/u.test(n.data[s - 1])) return;               // inside a word
-    const m = /^\p{L}{5,}/u.exec(n.data.slice(s)); if (!m) return;
+    let lead = s;
+    while (lead < n.data.length && /[„”«»"'([{–—]/.test(n.data[lead])) lead++;     // opening quote / parenthesis / dash before word
+    const m = /^\p{L}{5,}/u.exec(n.data.slice(lead)); if (!m) return;
     const word = m[0];
-    if (s + word.length === n.data.length && n.nextSibling && n.nextSibling.nodeType === 1 && n.nextSibling.classList.contains('shy')) return;   // it has its points already
-    let base; try { base = editor.view.posAtDOM(n, s); } catch (e) { return; }
+    if (lead + word.length === n.data.length && n.nextSibling && n.nextSibling.nodeType === 1 && n.nextSibling.classList.contains('shy')) return;   // it has its points already
+    let base; try { base = editor.view.posAtDOM(n, lead); } catch (e) { return; }
     if (set.find(base, base + word.length).length) return;
     for (const k of hyphenFn(word)) add.push(base + k);
   });
 }
 function hyphenPass() {
-  if (!tpl.hyphenate || !hyphenFn || !$('#home').hidden) { if (tpl.hyphenate && hyphenFn) hyphenSoon(800); return; }
+  if (!tpl.hyphenate || !hyphenFn || !$('#home').hidden) return;                   // resumed by showHome(false)
   const dom = editor.view.dom, set = hyphenKey.getState(editor.state), add = [], t0 = performance.now();
   let more = false;
   for (const block of dom.children) {

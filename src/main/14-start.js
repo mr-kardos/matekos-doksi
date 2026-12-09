@@ -6,24 +6,42 @@
   $('.home-logo-img').src = APP_ICON;
   if (lsGet(LSK.panel) === '0') { mainEl.classList.add('noprops'); document.body.classList.add('noprops-on'); } else $('#bTpl').classList.add('primary');
   if (lsGet('matekosdoksi.pages') === '0') { mainEl.classList.add('nopages'); document.body.classList.add('nopages-on'); }
-  // closing the window asks about unsaved work – set up first, so it also holds while the rest is still starting
+  // Surface spellcheck dictionary load failures instead of leaving the toggle silently lit
+  import('./spell.js').then(m => m.onSpellError && m.onSpellError(() => {
+    spellOn = false; updateToolbar();
+    toast('A helyesírás-ellenőrző szótár nem tölthető be.');
+  })).catch(() => {});
+  // closing the window asks about unsaved work and flushes pending autosave – set up first, so it holds while starting
   if (isTauri()) {
     try {
       const { getCurrentWindow } = await import('@tauri-apps/api/window'), win = getCurrentWindow();
+      let closing = false;
       win.onCloseRequested(async ev => {
-        if (!dirty) return;
         ev.preventDefault();
-        const r = await quitBox();
-        if (r === 'stay') return;
-        if (r === 'save') { await doSave(false); if (dirty) return; }
-        // quit without saving: the changes are really thrown away – next time the document comes back from its
-        // file as it is on the disk (a document never saved starts afresh)
-        clearTimeout(autoT);
-        const p = getCurrentPath();
-        await autosave(p ? { reopen: p, title: docTitle(), dirty: false } : { title: docTitle(), dirty: false, discarded: true });
-        await win.destroy();
+        if (closing) return;
+        closing = true;
+        try {
+          safeFlushHF();
+          if (!dirty) {
+            // Flush any pending 900ms saveSoon() debounce so stale dirty drafts are never left in IndexedDB
+            await flushAutosave();
+            await win.destroy();
+            return;
+          }
+          const r = await quitBox();
+          if (r === 'stay') { closing = false; return; }
+          if (r === 'save') { await doSave(false); if (dirty) { closing = false; return; } }
+          // quit without saving: the changes are really thrown away – next time the document comes back from its
+          // file as it is on the disk (a document never saved starts afresh)
+          clearTimeout(autoT); autoT = 0;
+          const p = getCurrentPath();
+          await autosave(p ? { reopen: p, title: docTitle(), dirty: false } : { title: docTitle(), dirty: false, discarded: true });
+          await win.destroy();
+        } catch (err) { closing = false; }
       });
     } catch (e) { /* not available */ }
+    // Prune stale temporary print PDFs left behind in $TEMP
+    import('./files.js').then(m => typeof m.cleanupOldPrintPdfs === 'function' && m.cleanupOldPrintPdfs()).catch(() => {});
   }
   let d = await loadAutosave();
   // the last session ended with "quit without saving": the document is opened again from its file

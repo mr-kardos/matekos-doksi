@@ -78,9 +78,17 @@ export function layoutTabs(root, scale = 1, originOf = null, only = null) {
 /** The tabs of one block, one after the other. Reads the layout; every change is yielded as a function, so that
  *  the caller can apply the changes of all blocks together (and the next reads see them). */
 function* blockTabs(b, root, scale, originOf) {
-  const host = originOf ? originOf(b) : null;
+  const cell = b.closest('td,th');
+  const host = originOf ? originOf(b) : (cell && root.contains(cell) ? cell : null);
   const hr = (host || root).getBoundingClientRect();
-  const x0 = hr.left, boxW = hr.width / scale;
+  let x0 = hr.left, boxW = hr.width / scale;
+  if (host && (host.tagName === 'TD' || host.tagName === 'TH')) {
+    const cs = getComputedStyle(host);
+    const padL = parseFloat(cs.paddingLeft) || 0, padR = parseFloat(cs.paddingRight) || 0;
+    const borL = parseFloat(cs.borderLeftWidth) || 0, borR = parseFloat(cs.borderRightWidth) || 0;
+    x0 = hr.left + (padL + borL) * scale;
+    boxW = Math.max(0, hr.width / scale - padL - padR - borL - borR);
+  }
   const stops = stopsOf(b, boxW);
   for (const t of b.querySelectorAll('span.tab')) {
     if (t.closest('p,h1,h2,h3,li,td,th') !== b) continue;

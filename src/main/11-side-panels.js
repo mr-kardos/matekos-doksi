@@ -24,11 +24,18 @@ function splitter(el, get, set, key, sign, track, cap) {
       applyZoom();
     };
     const mv = ev => { lastX = ev.clientX; if (!raf) raf = requestAnimationFrame(frame); };
-    const up = ev => { el.releasePointerCapture(ev.pointerId); el.classList.remove('drag'); el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up);
+    const up = ev => {
+      try { el.releasePointerCapture(ev.pointerId); } catch (err) { /* already released on cancel */ }
+      el.classList.remove('drag');
+      el.removeEventListener('pointermove', mv);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
       if (raf) cancelAnimationFrame(raf), raf = 0;
       mainEl.style.gridTemplateColumns = '';
-      lsSet(key, String(set(w0 + sign * (ev.clientX - x0)))); applyZoom(); };
-    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up);
+      if (ev.type === 'pointerup') lsSet(key, String(set(w0 + sign * (ev.clientX - x0))));
+      applyZoom();
+    };
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   });
 }
 splitter($('#lsplit'), () => $('#pagesNav').getBoundingClientRect().width, setLeftWidth, LSK.left, 1, 0, 24);

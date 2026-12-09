@@ -53,7 +53,12 @@ function showHome(show) {
     $('#homeResume span').textContent = dirty ? (f ? 'nem mentett módosításokkal' : 'még nincs fájlba mentve') : sessionOpen ? 'megnyitva' : resumeLabel;
     $('#homeResumeBox').classList.toggle('unsaved', !!dirty);
     renderHomeLists();
-  } else { relayout(0); thumbsSoon(true); }
+    // Refresh recoverable drafts from IndexedDB so drafts from other windows that closed/crashed appear right away
+    import('./files.js').then(m => typeof m.refreshDrafts === 'function' && m.refreshDrafts()).then(() => { if (!$('#home').hidden) renderHomeLists(); }).catch(() => {});
+  } else {
+    relayout(0); thumbsSoon(true);
+    if (tpl.hyphenate) hyphenSoon(100);
+  }
 }
 const homeDate = t => t ? new Date(t).toLocaleString('hu-HU', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 /** Home screen lists: recoverable unsaved documents and recently used files. */
@@ -67,7 +72,7 @@ function renderHomeLists() {
 }
 /** Home screen: a recently used document. */
 async function openRecent(path) {
-  if (!await okToReplace('A nem mentett módosítások elvesznek. Megnyitsz egy másik dokumentumot?', 'Megnyitás')) return;
+  if (dirty && editedNow && !await confirmBox('A nem mentett módosítások elvesznek. Megnyitsz egy másik dokumentumot?', 'Megnyitás')) return;
   let r = null;
   try { r = await openPathFile(path); }
   catch (e) {
@@ -79,21 +84,41 @@ async function openRecent(path) {
       try { r = await openPathFile(p); } catch (e2) { toast('A fájl nem nyitható meg: ' + errText(e2)); return; }
     } else { toast(`A(z) „${name}” most nem nyitható meg (${errText(e)}). Próbáld újra később.`); return; }     // e.g. a network drive away for a moment
   }
+  if (!r || r.error) { openedDocument(r); return; }
+  try { checkDocument(r.data); } catch (e) { openedDocument({ error: e }); return; }
+  if (dirty && !editedNow && await shelveDraft(autoValue())) toast('Az előző, nem mentett dokumentum megmaradt – a kezdőképernyőn állítható vissza.');
   openedDocument(r);
 }
 /** Home screen: continue an unsaved document of a window that is no longer running. */
 async function openDraft(id) {
-  if (!await okToReplace('A mostani dokumentum nem mentett módosításai elvesznek. Visszaállítod a másikat?', 'Visszaállítás')) return;
-  const v = await takeDraft(id);
-  if (!v || !(v.doc || v.html)) { renderHomeLists(); toast('Ez a dokumentum már nem állítható vissza (lehet, hogy egy másik ablakban van nyitva).'); return; }
+  const filesMod = await import('./files.js');
+  const usePeek = typeof filesMod.peekDraft === 'function' && typeof filesMod.deleteDraft === 'function';
+  let v = null;
+  if (usePeek) {
+    v = await filesMod.peekDraft(id);
+    if (!v || !(v.doc || v.html)) { renderHomeLists(); toast('Ez a dokumentum már nem állítható vissza (lehet, hogy egy másik ablakban van nyitva).'); return; }
+    try { checkDocument(v); } catch (e) { renderHomeLists(); toast('A dokumentum nem állítható vissza: ' + errText(e)); return; }
+    if (!await okToReplace('A mostani dokumentum nem mentett módosításai elvesznek. Visszaállítod a másikat?', 'Visszaállítás')) return;
+  } else {
+    if (!await okToReplace('A mostani dokumentum nem mentett módosításai elvesznek. Visszaállítod a másikat?', 'Visszaállítás')) return;
+    v = await takeDraft(id);
+    if (!v || !(v.doc || v.html)) { renderHomeLists(); toast('Ez a dokumentum már nem állítható vissza (lehet, hogy egy másik ablakban van nyitva).'); return; }
+  }
+  const prevPath = getCurrentPath();
   try {
-    setCurrentPath(v.path && /\.mdoksi$/i.test(v.path) ? v.path : null);
-    if (getCurrentPath() && !await currentFileExists()) setCurrentPath(null);
+    let nextPath = v.path && /\.mdoksi$/i.test(v.path) ? v.path : null;
+    if (nextPath && await fileState(nextPath) === false) nextPath = null;
     loadData(v);
+    setCurrentPath(nextPath);
+    if (usePeek) await filesMod.deleteDraft(id);
     if (getCurrentPath()) titleFromFile();
     dirty = true; editedNow = false; sessionOpen = true; setStatus(); saveSoon(); showHome(false);
     toast(getCurrentPath() ? 'Visszaállítva – a módosítások még nincsenek a fájlba mentve.' : 'Visszaállítva – még nincs fájlba mentve.');
-  } catch (e) { toast('A dokumentum nem állítható vissza: ' + errText(e)); }
+  } catch (e) {
+    setCurrentPath(prevPath);
+    renderHomeLists();
+    toast('A dokumentum nem állítható vissza: ' + errText(e));
+  }
 }
 $('#home').addEventListener('click', async e => {
   const b = e.target.closest('[data-draft], [data-dropdraft], [data-recent], [data-droprecent]'); if (!b) return;
@@ -116,10 +141,16 @@ async function runUpdateCheck(url) {
 setTimeout(() => runUpdateCheck(), 2500);
 $('#homeNew').addEventListener('click', newDocument);
 $('#homeOpen').addEventListener('click', doOpen);
+$('#homeDocx')?.addEventListener('click', doImportDocx);
 $('#homeResume').addEventListener('click', () => { sessionOpen = true; showHome(false); });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'F1' && $('#cfm').hidden) { e.preventDefault(); showShortcuts(); return; }
+  if (!$('#updBox').hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); $('#updBox').hidden = true; }
+    return;
+  }
+  if (!$('#cfm').hidden || !$('#helpBox').hidden) return;
+  if (e.key === 'F1') { e.preventDefault(); showShortcuts(); return; }
   const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
   if (!mod) return;
   const k = e.key.toLowerCase(), inDoc = $('#home').hidden;          // the home screen: no command for the hidden document
@@ -128,7 +159,8 @@ document.addEventListener('keydown', e => {
   // on a Hungarian keyboard, where + and = need Shift
   const zIn = k === '+' || k === '=' || e.code === 'NumpadAdd' || e.code === 'Equal', zOut = k === '-' || e.code === 'NumpadSubtract' || e.code === 'Minus', z0 = k === '0' || e.code === 'Numpad0';
   if ((zIn || zOut || z0) && inDoc) { e.preventDefault(); const pct = Math.round(scale * 100); setZoom(z0 ? 'auto' : zOut ? pct / 1.25 : pct * 1.25); return; }
-  if ((k === '/' || e.code === 'Slash') && !e.shiftKey && $('#cfm').hidden) { e.preventDefault(); showShortcuts(); return; }
+  // Help shortcut: Ctrl+/ (Shift+6 on HU QWERTZ), Ctrl+? (Shift+7 / Shift+,), or physical Slash when not '-'
+  if (k === '/' || k === '?' || (e.shiftKey && e.code === 'Digit7') || (e.code === 'Slash' && !e.shiftKey && k !== '-')) { e.preventDefault(); showShortcuts(); return; }
   if (k === 'k' && inDoc && !hfEd) { e.preventDefault(); showPop('popLink', $('[data-pop="popMore"]')); return; }
   if (k === 'n' && !e.shiftKey) { e.preventDefault(); newDocument(); return; }
   if (k === 'o') { e.preventDefault(); doOpen(); return; }
