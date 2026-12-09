@@ -1,4 +1,4 @@
-# Matekos Doksi 1.4.0
+# Matekos Doksi 1.4.1
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**
@@ -243,6 +243,16 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
   * comments: editing comments, deleting individual replies, and automatic cleanup of orphaned comments;
   * LaTeX export polish and bug fixes across pagination, formulas, MathType (MTEF) / Word (.docx) import, LaTeX and
     PDF export, security, and the desktop app.
+
+* 1.4.1:
+  * desktop & templates: fixed a deadlock when opening a new window (`Új ablak` now runs asynchronously), fixed
+    `Feladatsor` preset loading with proper header/footer font loading and error reporting, fixed opening recent files
+    from the home screen across app updates, and renamed the template creation button to "Sablon létrehozása";
+  * formulas & math typography: aligned inline formulas cleanly to the surrounding text baseline, auto-sized paired
+    `|…|` absolute-value bars around tall expressions, and refined TeX operator spacing around plain-text math signs;
+  * layout & pictures: fixed cursor/line-jump glitches when typing spaces, added a range-selection highlight and
+    Word-style paragraph anchor icon for freely placed pictures, tightened bottom-line pagination consistency, and
+    preserved relative indents on paragraphs wrapped beside pictures.
 
 ## File format
 

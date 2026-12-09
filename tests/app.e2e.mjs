@@ -451,6 +451,21 @@ test('comments: edit comment, delete single reply, orphan badge and cleanup', as
   noErrors('comments edit/reply/orphan');
 });
 
+test('template panel: #tplToFile reads "Sablon létrehozása" and Feladatsor preset applies cleanly', async () => {
+  await page.evaluate(() => {
+    if (document.querySelector('#main').classList.contains('noprops')) document.querySelector('#bTpl').click();
+  });
+  await page.waitForTimeout(200);
+  assert.equal((await page.textContent('#tplToFile')).trim(), 'Sablon létrehozása');
+  await click('#presetBox [data-preset="feladatsor"]');
+  assert.ok(await shown('#cfm'), 'preset confirmation dialog shown');
+  await page.click('#cfm .btn.danger:not([hidden])');
+  assert.ok(await until(() => window.mdoksi.tpl.preset === 'feladatsor'), 'Feladatsor preset applied');
+  assert.equal((await page.textContent('#tplName')).trim(), 'Feladatsor');
+  await page.waitForTimeout(400);
+  noErrors('Feladatsor preset');
+});
+
 test('desktop-only Hungarian message on browser Save and Home live draft refresh', async () => {
   await page.evaluate(() => {
     window.mdoksi.editor.commands.setContent('<p>Mentés teszt tartalom</p>');
