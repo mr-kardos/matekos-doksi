@@ -142,7 +142,52 @@ async fn clipboard_rtf() -> String {
     .unwrap_or_default()
 }
 
-/// Save a document or template file – only a file the user chose (save / open dialog, double-click) may be written.
+/// Validate that `path` refers to a Matekos Doksi document or template file (no NUL bytes, no `..`, allowed extension).
+fn validate_document_path(path: &str) -> Result<PathBuf, String> {
+    if path.is_empty() || path.contains('\0') {
+        return Err("Érvénytelen fájlútvonal.".into());
+    }
+    let p = PathBuf::from(path);
+    if p.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("Érvénytelen fájlútvonal.".into());
+    }
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("mdoksi" | "mdsab" | "kiadvany" | "html" | "htm" | "json") => Ok(p),
+        _ => Err("Csak Matekos Doksi dokumentum- vagy sablonfájl nyitható meg.".into()),
+    }
+}
+
+/// Core validated document read (unit-tested independently of Tauri AppHandle).
+fn read_document_file_inner(path: &str) -> Result<(PathBuf, String), String> {
+    let p = validate_document_path(path)?;
+    let meta = fs::metadata(&p).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("A megadott útvonal nem fájl.".into());
+    }
+    let text = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    Ok((p, text))
+}
+
+/// Read a Matekos Doksi document or template file by path (e.g. Home screen recent files after an app update)
+/// and grant `plugin-fs` scope for that file so subsequent saves and renames work without re-picking it.
+#[tauri::command]
+fn read_document_file(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    let (p, text) = read_document_file_inner(&path)?;
+    let _ = app.fs_scope().allow_file(&p);
+    Ok(text)
+}
+
+/// Check whether a Matekos Doksi document or template file still exists at `path` (even when `plugin-fs` scope was reset by an update).
+#[tauri::command]
+fn document_file_exists(path: String) -> Result<bool, String> {
+    let p = validate_document_path(&path)?;
+    Ok(p.is_file())
+}
+
+/// Save a document or template file – only a file the user chose (save / open dialog, double-click, or recent list) may be written.
 #[tauri::command]
 fn save_text_file(app: tauri::AppHandle, path: String, text: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
@@ -247,13 +292,16 @@ fn rename_document(app: tauri::AppHandle, from: String, to: String) -> Result<()
 }
 
 /// Open a fresh editor window so teachers can view a workbook alongside a worksheet they are writing.
+/// Must be `async` so Tauri runs it off the Windows WebView2 main UI thread (a sync command deadlocks `build()`).
 #[tauri::command]
-fn open_new_window(app: tauri::AppHandle) -> Result<String, String> {
+async fn open_new_window(app: tauri::AppHandle) -> Result<String, String> {
     let label = format!("win-{}", NEXT_WIN.fetch_add(1, Ordering::Relaxed));
     tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
         .title("Matekos Doksi")
         .inner_size(1440.0, 900.0)
         .min_inner_size(600.0, 480.0)
+        .theme(Some(tauri::Theme::Dark))
+        .visible(true)
         .disable_drag_drop_handler()
         .build()
         .map_err(|e| e.to_string())?;
@@ -277,6 +325,8 @@ pub fn run() {
         .manage(OpenedFiles(Mutex::new(files.clone())))
         .invoke_handler(tauri::generate_handler![
             take_opened_files,
+            read_document_file,
+            document_file_exists,
             save_text_file,
             rename_document,
             clipboard_rtf,
@@ -319,7 +369,10 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_reserved_filename, rename_document_inner, write_atomic};
+    use super::{
+        is_reserved_filename, read_document_file_inner, rename_document_inner,
+        validate_document_path, write_atomic,
+    };
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -410,6 +463,36 @@ mod tests {
         }
         assert!(!is_reserved_filename("dolgozat.mdoksi"));
         assert!(!is_reserved_filename("console.mdoksi"));
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_document_file_validates_extension_traversal_and_reads_utf8() {
+        let dir = temp_test_dir("read-doc");
+        let doc = dir.join("feladatsor.mdoksi");
+        let tpl = dir.join("sablon.mdsab");
+        let other = dir.join("secret.txt");
+        let sub = dir.join("folder.mdoksi");
+        fs::write(&doc, "{\"app\":\"matekos-doksi\",\"v\":2,\"title\":\"Próba őű\"}").unwrap();
+        fs::write(&tpl, "{\"app\":\"matekos-doksi-sablon\",\"v\":1}").unwrap();
+        fs::write(&other, "nope").unwrap();
+        fs::create_dir_all(&sub).unwrap();
+
+        let (p_doc, txt_doc) = read_document_file_inner(doc.to_str().unwrap()).unwrap();
+        assert_eq!(p_doc, doc);
+        assert!(txt_doc.contains("Próba őű"));
+
+        let (_, txt_tpl) = read_document_file_inner(tpl.to_str().unwrap()).unwrap();
+        assert!(txt_tpl.contains("matekos-doksi-sablon"));
+
+        // Rejects non-document extensions, empty paths, NUL bytes, traversal, directories, and missing files
+        assert!(read_document_file_inner(other.to_str().unwrap()).is_err());
+        assert!(validate_document_path("").is_err());
+        assert!(validate_document_path("a\0b.mdoksi").is_err());
+        assert!(validate_document_path(dir.join("..").join("a.mdoksi").to_str().unwrap()).is_err());
+        assert!(read_document_file_inner(sub.to_str().unwrap()).is_err());
+        assert!(read_document_file_inner(dir.join("missing.mdoksi").to_str().unwrap()).is_err());
 
         fs::remove_dir_all(&dir).unwrap();
     }

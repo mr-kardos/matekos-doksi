@@ -77,9 +77,10 @@ export async function saveDocument(data, saveAs) {
   }
   try { await writeTextSafely(path, json); }
   catch (e) {
-    // the document's own file, but the app may no longer write it (e.g. chosen before an update): the save dialog,
-    // already at that file, gives the access back with one click
-    if (saveAs || path !== currentPath || await fileState(path) !== null) throw e;
+    // the document's own file, but the app may no longer write it (e.g. restored from autosave after an update):
+    // the save dialog, already at that file, gives the access back with one click
+    const noAccess = /nincs hozzáférése|forbidden path|not allowed on the scope/i.test(String(e && e.message || e));
+    if (saveAs || path !== currentPath || (!noAccess && await fileState(path) !== null)) throw e;
     path = await ask();
     if (!path) return 'Mentés megszakítva';
     await writeTextSafely(path, json);
@@ -117,17 +118,25 @@ export async function openDocumentFile() {
   if (!path) return null;
   return openPathFile(path);
 }
-/** Desktop: read a document from a path (e.g. a double-clicked .mdoksi file). */
+/** Desktop: read a document from a path (e.g. a double-clicked .mdoksi file or a Home screen recent item). */
 export async function openPathFile(path) {
   if (!isTauri()) throw new Error(DESKTOP_ONLY);
-  const { readTextFile } = await import('@tauri-apps/plugin-fs');
-  const text = await readTextFile(path);
+  const { invoke } = await import('@tauri-apps/api/core');
+  let text;
+  try { text = await invoke('read_document_file', { path }); }
+  catch (e) { throw new Error(typeof e === 'string' ? e : (e && e.message) || String(e)); }
   try { const data = parseDocumentFile(text); if (/\.mdoksi$/i.test(path)) noteRecent(path); return { data, path, name: baseName(path) }; }
   catch (e) { return { error: e }; }
 }
 /** Is the file still there? true / false, or null when the app may not look at it (no access granted any more). */
 export async function fileState(path) {
-  try { const { exists } = await import('@tauri-apps/plugin-fs'); return await exists(path); } catch (e) { return null; }
+  if (!isTauri()) return null;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke('document_file_exists', { path });
+  } catch (e) {
+    try { const { exists } = await import('@tauri-apps/plugin-fs'); return await exists(path); } catch (e2) { return null; }
+  }
 }
 /** A file the app may no longer reach (e.g. from before an update): the user points at it again in the open
  *  dialog, which gives the app access to it again. Returns the chosen path or null. */

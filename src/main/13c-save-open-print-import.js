@@ -111,8 +111,8 @@ async function openPath(p) {
   // a Matekos Doksi Sablon (.mdsab) opened from the system: a new document with that template
   if (/\.mdsab$/i.test(p)) {
     try {
-      const { readTextFile } = await import('@tauri-apps/plugin-fs');
-      const data = JSON.parse(await readTextFile(p));
+      const { invoke } = await import('@tauri-apps/api/core');
+      const data = JSON.parse(await invoke('read_document_file', { path: p }));
       if (!data || data.app !== 'matekos-doksi-sablon' || !data.tpl) throw new Error('Ez nem Matekos Doksi Sablon.');
       if (!await newDocument()) return false;
       const name = p.split(/[\\/]/).pop().replace(/\.mdsab$/i, '');
