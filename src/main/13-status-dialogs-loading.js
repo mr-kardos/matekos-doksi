@@ -94,18 +94,10 @@ function confirmBox(msg, yes = 'Igen') {
 }
 function alertBox(msg) { return dialogBox(msg, [{ label: 'Rendben', value: true, cls: 'primary' }], true, true); }
 function safeDiscardHF() {
-  if (typeof discardHF === 'function') { discardHF(); return; } // eslint-disable-line no-undef
-  if (!hfOpen) return;
-  for (const ed of hfEds) ed.destroy();
-  hfEds.length = 0; hfOpen = null; hfEd = null;
-  stack.classList.remove('hfmode');
+  discardHF();
 }
 function safeFlushHF() {
-  if (typeof flushHF === 'function') { flushHF(); return; } // eslint-disable-line no-undef
-  if (!hfOpen) return;
-  const { kind, v } = hfOpen;
-  for (const ed of hfEds) tpl[kind][v][ed._cell] = ed.getJSON();
-  hfRenderCache();
+  flushHF();
 }
 const docTitle = () => $('#docTitle').value.trim() || 'Névtelen dokumentum';
 function docData() {
@@ -173,7 +165,7 @@ function loadData(d) {
   checkDocument(d);                                   // throws – and then nothing has changed
   safeDiscardHF();                                    // never write previous document's open header/footer onto the new one
   activeCmt = null; cmtSel = null; keptSel = null; cmtEditing = null;
-  import('./spell.js').then(m => m.resetIgnored && m.resetIgnored(editor.view)).catch(() => {});
+  resetIgnored(editor.view);
   tpl = normalizeTpl(d.tpl || {});
   docColors = cleanColors(d.colors); refreshPickers();
   customTpl = d.customTpl && d.customTpl.tpl ? { name: d.customTpl.name, tpl: d.customTpl.tpl, ...(d.customTplPath ? { path: d.customTplPath } : {}) } : null;

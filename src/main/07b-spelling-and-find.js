@@ -55,24 +55,14 @@ function stepSpellError(dir) {
   });
 }
 function userDictList() {
-  /* eslint-disable-next-line no-undef */
-  if (typeof getUserWords === 'function') return getUserWords();
-  try { return JSON.parse(load('matekosdoksi.userdict') || '[]'); } catch (e) { return []; }
+  return getUserWords();
 }
 function userDictAdd(w) {
   const clean = String(w || '').trim(); if (!clean) return;
-  /* eslint-disable-next-line no-undef */
-  if (typeof addUserWord === 'function') addUserWord(clean, editor.view);
-  else addToDictionary(clean, editor.view);
+  addUserWord(clean, editor.view);
 }
 function userDictRemove(w) {
-  /* eslint-disable-next-line no-undef */
-  if (typeof removeUserWord === 'function') { removeUserWord(w, editor.view); return; }
-  try {
-    const next = userDictList().filter(x => x !== w);
-    store('matekosdoksi.userdict', JSON.stringify(next));
-  } catch (e) { /* ignore */ }
-  if (editor.view._spellRun) editor.view._spellRun(0);
+  removeUserWord(w, editor.view);
 }
 function renderUserDict() {
   const listEl = $('#dictList'); if (!listEl) return;

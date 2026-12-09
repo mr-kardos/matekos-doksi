@@ -54,7 +54,7 @@ function showHome(show) {
     $('#homeResumeBox').classList.toggle('unsaved', !!dirty);
     renderHomeLists();
     // Refresh recoverable drafts from IndexedDB so drafts from other windows that closed/crashed appear right away
-    import('./files.js').then(m => typeof m.refreshDrafts === 'function' && m.refreshDrafts()).then(() => { if (!$('#home').hidden) renderHomeLists(); }).catch(() => {});
+    refreshDrafts().then(() => { if (!$('#home').hidden) renderHomeLists(); }).catch(() => {});
   } else {
     relayout(0); thumbsSoon(true);
     if (tpl.hyphenate) hyphenSoon(100);
@@ -91,26 +91,17 @@ async function openRecent(path) {
 }
 /** Home screen: continue an unsaved document of a window that is no longer running. */
 async function openDraft(id) {
-  const filesMod = await import('./files.js');
-  const usePeek = typeof filesMod.peekDraft === 'function' && typeof filesMod.deleteDraft === 'function';
-  let v = null;
-  if (usePeek) {
-    v = await filesMod.peekDraft(id);
-    if (!v || !(v.doc || v.html)) { renderHomeLists(); toast('Ez a dokumentum már nem állítható vissza (lehet, hogy egy másik ablakban van nyitva).'); return; }
-    try { checkDocument(v); } catch (e) { renderHomeLists(); toast('A dokumentum nem állítható vissza: ' + errText(e)); return; }
-    if (!await okToReplace('A mostani dokumentum nem mentett módosításai elvesznek. Visszaállítod a másikat?', 'Visszaállítás')) return;
-  } else {
-    if (!await okToReplace('A mostani dokumentum nem mentett módosításai elvesznek. Visszaállítod a másikat?', 'Visszaállítás')) return;
-    v = await takeDraft(id);
-    if (!v || !(v.doc || v.html)) { renderHomeLists(); toast('Ez a dokumentum már nem állítható vissza (lehet, hogy egy másik ablakban van nyitva).'); return; }
-  }
+  const v = await peekDraft(id);
+  if (!v || !(v.doc || v.html)) { renderHomeLists(); toast('Ez a dokumentum már nem állítható vissza (lehet, hogy egy másik ablakban van nyitva).'); return; }
+  try { checkDocument(v); } catch (e) { renderHomeLists(); toast('A dokumentum nem állítható vissza: ' + errText(e)); return; }
+  if (!await okToReplace('A mostani dokumentum nem mentett módosításai elvesznek. Visszaállítod a másikat?', 'Visszaállítás')) return;
   const prevPath = getCurrentPath();
   try {
     let nextPath = v.path && /\.mdoksi$/i.test(v.path) ? v.path : null;
     if (nextPath && await fileState(nextPath) === false) nextPath = null;
     loadData(v);
     setCurrentPath(nextPath);
-    if (usePeek) await filesMod.deleteDraft(id);
+    await deleteDraft(id);
     if (getCurrentPath()) titleFromFile();
     dirty = true; editedNow = false; sessionOpen = true; setStatus(); saveSoon(); showHome(false);
     toast(getCurrentPath() ? 'Visszaállítva – a módosítások még nincsenek a fájlba mentve.' : 'Visszaállítva – még nincs fájlba mentve.');

@@ -7,10 +7,10 @@
   if (lsGet(LSK.panel) === '0') { mainEl.classList.add('noprops'); document.body.classList.add('noprops-on'); } else $('#bTpl').classList.add('primary');
   if (lsGet('matekosdoksi.pages') === '0') { mainEl.classList.add('nopages'); document.body.classList.add('nopages-on'); }
   // Surface spellcheck dictionary load failures instead of leaving the toggle silently lit
-  import('./spell.js').then(m => m.onSpellError && m.onSpellError(() => {
+  onSpellError(() => {
     spellOn = false; updateToolbar();
     toast('A helyesírás-ellenőrző szótár nem tölthető be.');
-  })).catch(() => {});
+  });
   // closing the window asks about unsaved work and flushes pending autosave – set up first, so it holds while starting
   if (isTauri()) {
     try {
@@ -41,7 +41,7 @@
       });
     } catch (e) { /* not available */ }
     // Prune stale temporary print PDFs left behind in $TEMP
-    import('./files.js').then(m => typeof m.cleanupOldPrintPdfs === 'function' && m.cleanupOldPrintPdfs()).catch(() => {});
+    cleanupOldPrintPdfs().catch(() => {});
   }
   let d = await loadAutosave();
   // the last session ended with "quit without saving": the document is opened again from its file
