@@ -41,11 +41,29 @@ export const DEFAULT_TPL = {
   hunTrig: true, decComma: true, displayInline: true
 };
 
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const SAFE_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+%?\s*)?\)|[a-z]{3,20})$/i;
+const SAFE_FONT = /^[a-z0-9_-]{0,40}$/i;
+const SAFE_ALIGN = new Set(['left', 'center', 'right', 'justify']);
+const SAFE_NUM = new Set(['decimal', 'decimal-paren', 'lower-alpha', 'upper-alpha', 'lower-roman', 'upper-roman']);
+const SAFE_WM = new Set(['none', 'text', 'image']);
+const SAFE_IMG_SRC = /^(data:image\/[a-z0-9.+-]+;|blob:|$)/i;
+const clampNum = (v, min, max, fallback) => { const n = +v; return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback; };
+const safeColor = (v, fallback) => (typeof v === 'string' && SAFE_COLOR.test(v.trim())) ? v.trim() : fallback;
+const safeFont = (v, fallback = '') => (typeof v === 'string' && SAFE_FONT.test(v.trim())) ? v.trim() : fallback;
+const safeImgSrc = v => (typeof v === 'string' && SAFE_IMG_SRC.test(v.trim())) ? v.trim() : '';
+
 export const clone = o => JSON.parse(JSON.stringify(o));
 export function merge(base, o) {
-  for (const k in o || {}) {
-    if (o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) && base[k] && typeof base[k] === 'object') merge(base[k], o[k]);
-    else base[k] = o[k];
+  if (!o || typeof o !== 'object') return base;
+  for (const k of Object.keys(o)) {
+    if (FORBIDDEN_KEYS.has(k)) continue;
+    const val = o[k];
+    if (val && typeof val === 'object' && !Array.isArray(val) && Object.prototype.hasOwnProperty.call(base, k) && base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) {
+      merge(base[k], val);
+    } else {
+      base[k] = val;
+    }
   }
   return base;
 }
@@ -59,6 +77,9 @@ export function normalizeTpl(t) {
   }
   for (const k of ['size', 'color', 'line', 'after']) delete out[k];
   if (!SIZES[out.page] && out.page !== 'custom') out.page = 'A4';
+  out.pageW = clampNum(out.pageW, 30, 1000, 210);
+  out.pageH = clampNum(out.pageH, 30, 1000, 297);
+  out.startPage = Math.max(1, Math.round(clampNum(out.startPage, 1, 99999, 1)));
   // older templates: header/footer used to start at the text margins
   if (t && t.margins && t.hfLeft == null) { out.hfLeft = (+t.margins.left || 25) + (+t.gutter || 0); out.hfRight = +t.margins.right || 25; }
   // v1 templates had a single header/footer and wm.on
@@ -71,8 +92,8 @@ export function normalizeTpl(t) {
     const n = { ...fresh, ...old, img: fresh.img };
     for (const p of ['l', 'c', 'r']) if (typeof old[p] === 'string') n[p] = cellDoc(old[p], ALIGN[p]);   // texts of 0.5
     if (old.doc && old.doc.content) {                                                          // 0.6: one line with tabs
-      const para = old.doc.content[0] || {}, parts = [[], [], []]; let k = 0;
-      for (const node of para.content || []) { if (node.type === 'tab') k = Math.min(2, k + 1); else parts[k].push(node); }
+      const para = old.doc.content[0] || {}, parts = [[], [], []]; let idx = 0;
+      for (const node of para.content || []) { if (node.type === 'tab') idx = Math.min(2, idx + 1); else parts[idx].push(node); }
       if (parts[1].length && !parts[2].length && (para.content || []).filter(x => x.type === 'tab').length >= 2) { parts[2] = parts[1]; parts[1] = []; }
       ['l', 'c', 'r'].forEach((p, i) => { n[p] = cellDoc(parts[i], ALIGN[p]); });
     }
@@ -81,30 +102,92 @@ export function normalizeTpl(t) {
     const lineKey = k === 'header' ? 'headerLine' : 'footerLine', ra = k === 'header' ? 'ruleBottom' : 'ruleTop';
     const p0 = n.l && n.l.content && n.l.content[0];
     if (t && !(lineKey in t) && p0 && p0.attrs && p0.attrs[ra] === '0.75 #000000') { out[lineKey] = true; p0.attrs = { ...p0.attrs, [ra]: null }; }
-    if (typeof old.img === 'string') { if (old.img) n.img[old.imgPos || 'l'] = { src: old.img, h: +old.imgH || 10 }; }
-    else if (old.img && typeof old.img === 'object') for (const p of ['l', 'c', 'r']) n.img[p] = { ...pic(), ...(old.img[p] || {}) };
+    if (typeof old.img === 'string') { if (old.img) n.img[old.imgPos || 'l'] = { src: safeImgSrc(old.img), h: clampNum(old.imgH, 3, 80, 10) }; }
+    else if (old.img && typeof old.img === 'object') for (const p of ['l', 'c', 'r']) {
+      const src = old.img[p] && old.img[p].src;
+      n.img[p] = { src: safeImgSrc(src), h: clampNum(old.img[p] && old.img[p].h, 3, 80, 10) };
+    }
     delete n.imgPos; delete n.imgH;
     out[k][v] = n;
   }
   if (t && t.hfMid == null) out.hfMid = 50;
+  // Clamp geometry and sanitize CSS-facing fields so malformed/untrusted files cannot break layout or inject CSS
+  const [pw, ph] = paperOf(out);
+  out.gutter = clampNum(out.gutter, 0, Math.max(0, pw - 30), 0);
+  const m = out.margins || (out.margins = { top: 25, bottom: 25, left: 25, right: 25 });
+  m.top = clampNum(m.top, 0, Math.max(0, ph - 30), 25);
+  m.bottom = clampNum(m.bottom, 0, Math.max(0, ph - 30 - m.top), 25);
+  m.left = clampNum(m.left, 0, Math.max(0, pw - 30 - out.gutter), 25);
+  m.right = clampNum(m.right, 0, Math.max(0, pw - 30 - out.gutter - m.left), 25);
+  out.headerDist = clampNum(out.headerDist, 0, ph / 2, 12);
+  out.footerDist = clampNum(out.footerDist, 0, ph / 2, 12);
+  out.hfMid = clampNum(out.hfMid, 10, 80, 50);
+  out.hfLeft = clampNum(out.hfLeft, 0, pw / 2, 25);
+  out.hfRight = clampNum(out.hfRight, 0, pw / 2, 25);
+  out.headerSize = clampNum(out.headerSize, 5, 30, 9);
+  out.footerSize = clampNum(out.footerSize, 5, 30, 9);
+  out.headerColor = safeColor(out.headerColor, '#59616b');
+  out.footerColor = safeColor(out.footerColor, '#59616b');
+  out.headerFont = safeFont(out.headerFont, '');
+  out.footerFont = safeFont(out.footerFont, '');
+  out.font = safeFont(out.font, 'bonum') || 'bonum';
+  out.imgGap = clampNum(out.imgGap, 0, 30, 4);
+  if (!out.wm || typeof out.wm !== 'object') out.wm = clone(DEFAULT_TPL.wm);
+  out.wm.type = SAFE_WM.has(out.wm.type) ? out.wm.type : 'none';
+  out.wm.text = typeof out.wm.text === 'string' ? out.wm.text.slice(0, 200) : 'MINTA';
+  out.wm.size = clampNum(out.wm.size, 10, 300, 120);
+  out.wm.opacity = clampNum(out.wm.opacity, 0.01, 1, 0.07);
+  out.wm.angle = clampNum(out.wm.angle, -180, 180, -40);
+  out.wm.color = safeColor(out.wm.color, '#1f5f74');
+  out.wm.img = safeImgSrc(out.wm.img);
+  out.wm.imgWidth = clampNum(out.wm.imgWidth, 5, 100, 60);
+  out.wm.imgAngle = clampNum(out.wm.imgAngle, -180, 180, 0);
+  if (!out.cap || typeof out.cap !== 'object') out.cap = clone(DEFAULT_TPL.cap);
+  out.cap.font = safeFont(out.cap.font, '');
+  out.cap.size = clampNum(out.cap.size, 5, 30, 9);
+  out.cap.color = safeColor(out.cap.color, '#59616b');
+  for (const k of ['p', 'h1', 'h2', 'h3']) {
+    const def = DEFAULT_TPL.styles[k], s = out.styles[k] || (out.styles[k] = clone(def));
+    s.font = safeFont(s.font, '');
+    s.size = clampNum(s.size, 5, 96, def.size);
+    s.color = safeColor(s.color, def.color);
+    s.shade = s.shade ? safeColor(s.shade, '') : '';
+    s.align = SAFE_ALIGN.has(s.align) ? s.align : 'left';
+    s.line = clampNum(s.line, 0.8, 4, def.line);
+    s.letter = clampNum(s.letter, -3, 10, 0);
+    s.indentLeft = clampNum(s.indentLeft, 0, 10, 0);
+    s.indentRight = clampNum(s.indentRight, 0, 10, 0);
+    s.firstLine = clampNum(s.firstLine, -5, 5, 0);
+    s.spaceBefore = clampNum(s.spaceBefore, 0, 72, def.spaceBefore);
+    s.spaceAfter = clampNum(s.spaceAfter, 0, 72, def.spaceAfter);
+    if (!Array.isArray(s.tabs)) s.tabs = [];
+  }
+  if (!out.lists || typeof out.lists !== 'object') out.lists = clone(DEFAULT_TPL.lists);
+  if (!SAFE_NUM.has(out.lists.num)) out.lists.num = 'decimal';
+  if (!Array.isArray(out.hfRanges)) out.hfRanges = [];
   return out;
 }
 
 /** Page geometry in CSS px. The text column has the same width on every page;
  *  gutter / mirror margins only move it horizontally relative to the sheet. */
 export function geometry(tpl) {
-  const s = paperOf(tpl), m = tpl.margins;
+  const s = paperOf(tpl), m = tpl.margins || { top: 25, bottom: 25, left: 25, right: 25 };
   const W = s[0] * MM, H = s[1] * MM;
-  const g = (tpl.gutter || 0) * MM;
-  const mt = m.top * MM, mb = m.bottom * MM;
+  const g = Math.max(0, +tpl.gutter || 0) * MM;
+  const minContentH = Math.min(H * 0.5, 30 * MM);
+  let mt = Math.max(0, +m.top || 0) * MM, mb = Math.max(0, +m.bottom || 0) * MM;
+  if (mt + mb > H - minContentH) {
+    const lim = Math.max(0, H - minContentH), sum = mt + mb || 1;
+    mt = mt / sum * lim; mb = mb / sum * lim;
+  }
   const off = Math.max(1, Math.round(+tpl.startPage || 1)) - 1;   // the first page's number may be other than 1
   const leftOf = i => {           // i = 0-based page index; page number = i + startPage
-    if (tpl.mirror) return ((i + off) % 2 === 0) ? m.left * MM + g : m.right * MM;   // odd page: inside on left
-    return m.left * MM + g;
+    if (tpl.mirror) return ((i + off) % 2 === 0) ? Math.max(0, +m.left || 0) * MM + g : Math.max(0, +m.right || 0) * MM;   // odd page: inside on left
+    return Math.max(0, +m.left || 0) * MM + g;
   };
   const rightOf = i => {
-    if (tpl.mirror) return ((i + off) % 2 === 0) ? m.right * MM : m.left * MM + g;
-    return m.right * MM;
+    if (tpl.mirror) return ((i + off) % 2 === 0) ? Math.max(0, +m.right || 0) * MM : Math.max(0, +m.left || 0) * MM + g;
+    return Math.max(0, +m.right || 0) * MM;
   };
   const colW = Math.max(60, W - leftOf(0) - rightOf(0));
   const maxL = Math.max(leftOf(0), leftOf(1));

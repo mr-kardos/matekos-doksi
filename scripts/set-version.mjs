@@ -20,5 +20,6 @@ edit('package.json', s => s.replace(/("version":\s*")[^"]+(")/, `$1${v}$2`));
 edit('package-lock.json', s => s.replace(/^(\{\s*"name":\s*"matekos-doksi",\s*"version":\s*")[^"]+(")/, `$1${v}$2`)
   .replace(/("packages":\s*\{\s*"":\s*\{\s*"name":\s*"matekos-doksi",\s*"version":\s*")[^"]+(")/, `$1${v}$2`));
 edit('src-tauri/Cargo.toml', s => s.replace(/^(version\s*=\s*")[^"]+(")/m, `$1${v}$2`));
+edit('src-tauri/Cargo.lock', s => s.replace(/(name\s*=\s*"matekos-doksi"\nversion\s*=\s*")[^"]+(")/, `$1${v}$2`));
 edit('README.md', s => s.replace(/^# Matekos Doksi [\d.]+/m, `# Matekos Doksi ${v}`));
 console.log(`\nA verzió most ${v}. Az update.json-t (új verzió értesítő) csak a telepítők közzététele után írd át.`);

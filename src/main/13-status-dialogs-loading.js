@@ -80,7 +80,9 @@ function dialogBox(msg, buttons, focusValue, escValue) {
         const f = made.indexOf(document.activeElement);
         done(f >= 0 ? buttons[f].value : focusValue); return;
       }
-      if (!box.contains(e.target)) { e.stopPropagation(); }             // no typing into the document behind it
+      // Block all other shortcuts and typing from reaching the editor or global keydown behind the modal
+      e.stopPropagation();
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
     }
     addEventListener('keydown', key, true);
   });
@@ -91,15 +93,42 @@ function confirmBox(msg, yes = 'Igen') {
   return dialogBox(msg, [{ label: 'Mégse', value: false }, { label: yes, value: true, cls: 'danger' }], false, false);
 }
 function alertBox(msg) { return dialogBox(msg, [{ label: 'Rendben', value: true, cls: 'primary' }], true, true); }
+function safeDiscardHF() {
+  if (typeof discardHF === 'function') { discardHF(); return; } // eslint-disable-line no-undef
+  if (!hfOpen) return;
+  for (const ed of hfEds) ed.destroy();
+  hfEds.length = 0; hfOpen = null; hfEd = null;
+  stack.classList.remove('hfmode');
+}
+function safeFlushHF() {
+  if (typeof flushHF === 'function') { flushHF(); return; } // eslint-disable-line no-undef
+  if (!hfOpen) return;
+  const { kind, v } = hfOpen;
+  for (const ed of hfEds) tpl[kind][v][ed._cell] = ed.getJSON();
+  hfRenderCache();
+}
 const docTitle = () => $('#docTitle').value.trim() || 'Névtelen dokumentum';
-function docData() { return { title: docTitle(), tpl, doc: editor.getJSON(), colors: docColors, ...(customTpl ? { customTpl } : {}), ...(docComments.length ? { comments: docComments } : {}), ...(docToc ? { toc: docToc } : {}) }; }
-const autoValue = () => ({ ...docData(), path: getCurrentPath(), dirty });
+function docData() {
+  // Never serialize customTpl.path into saved .mdoksi documents (avoids leaking local OS paths when sharing worksheets)
+  const safeCustomTpl = customTpl ? { name: customTpl.name, tpl: customTpl.tpl } : null;
+  return { title: docTitle(), tpl, doc: editor.getJSON(), colors: docColors, ...(safeCustomTpl ? { customTpl: safeCustomTpl } : {}), ...(docComments.length ? { comments: docComments } : {}), ...(docToc ? { toc: docToc } : {}) };
+}
+const autoValue = () => ({ ...docData(), ...(customTpl && customTpl.path ? { customTplPath: customTpl.path } : {}), path: getCurrentPath(), dirty });
+let lastSavePromise = Promise.resolve();
 function saveSoon() { clearTimeout(autoT); autoT = setTimeout(saveLocal, 900); }
 async function saveLocal() {
-  const ok = await autosave(autoValue());
+  autoT = 0;
+  const p = autosave(autoValue());
+  lastSavePromise = p;
+  const ok = await p;
   if (ok) { if (autoFailed) { autoFailed = false; setStatus(); } return; }
   if (!autoFailed) toast('Az automatikus mentés nem sikerült – mentsd el a dokumentumot!');
   autoFailed = true; setStatus();
+}
+async function flushAutosave() {
+  safeFlushHF();
+  if (autoT) { clearTimeout(autoT); autoT = 0; await saveLocal(); }
+  else { await lastSavePromise; }
 }
 /** The title box always shows the document's file name (after Save as, opening, renaming). */
 function titleFromFile() { const f = currentFileName(); if (f) $('#docTitle').value = titleOfFile(f); }
@@ -108,12 +137,12 @@ async function renameFromTitle() {
   const t = docTitle(); $('#docTitle').value = t;
   const enter = titleEnter; titleEnter = false;
   applyLayout(pageCount); thumbsSoon();
-  if (!currentFileName()) { saveSoon(); if (enter) doSave(false); return; }
+  if (!currentFileName()) { if (t !== titleAtFocus) markDirty(); saveSoon(); if (enter) doSave(false); return; }
   try {
     const n = await renameCurrentFile(t);
     if (n) { $('#docTitle').value = titleOfFile(n); toast('Átnevezve: ' + n); }
     saveSoon(); setStatus();
-  } catch (e) { toast('Az átnevezés nem sikerült: ' + errText(e)); titleFromFile(); }
+  } catch (e) { toast('Az átnevezés nem sikerült: ' + errText(e)); titleFromFile(); applyLayout(pageCount); thumbsSoon(); }
 }
 $('#docTitle').addEventListener('change', renameFromTitle);
 let titleAtFocus = '';
@@ -142,9 +171,12 @@ function checkDocument(d) {
 }
 function loadData(d) {
   checkDocument(d);                                   // throws – and then nothing has changed
+  safeDiscardHF();                                    // never write previous document's open header/footer onto the new one
+  activeCmt = null; cmtSel = null; keptSel = null; cmtEditing = null;
+  import('./spell.js').then(m => m.resetIgnored && m.resetIgnored(editor.view)).catch(() => {});
   tpl = normalizeTpl(d.tpl || {});
   docColors = cleanColors(d.colors); refreshPickers();
-  customTpl = d.customTpl && d.customTpl.tpl ? d.customTpl : null;
+  customTpl = d.customTpl && d.customTpl.tpl ? { name: d.customTpl.name, tpl: d.customTpl.tpl, ...(d.customTplPath ? { path: d.customTplPath } : {}) } : null;
   docComments = cleanComments(d.comments);
   docToc = d.toc && typeof d.toc === 'object' ? d.toc : (d.tpl && d.tpl.toc) || null;     // 1.2.0 kept it in the template
   $('#docTitle').value = d.title || 'Névtelen dokumentum';

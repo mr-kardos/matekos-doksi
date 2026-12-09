@@ -25,9 +25,10 @@ test('the joined editor module is valid JavaScript', async () => {
   await transform(joinParts(main).code, { loader: 'js', format: 'esm' });
 });
 
-test('no undefined names, no reassigned constants (joined editor and the other modules)', async () => {
-  const eslint = lint();
-  const joined = await eslint.lintText(joinParts(main).code, { filePath: main });
-  const others = (await eslint.lintFiles(['src/**/*.js'])).filter(r => r.filePath !== main && path.dirname(r.filePath) !== partsDir);   // the parts are checked joined
+test('no undefined names, no reassigned constants (joined editor, modules, scripts and tests)', async () => {
+  const joinedEslint = lint();
+  const joined = await joinedEslint.lintText(joinParts(main).code, { filePath: main });
+  const projEslint = new ESLint({ cwd: root });
+  const others = (await projEslint.lintFiles(['src/**/*.js', 'scripts/**/*.mjs', 'tests/**/*.mjs', '*.js'])).filter(r => r.filePath !== main && path.dirname(r.filePath) !== partsDir);   // the parts are checked joined
   assert.deepEqual(problems([...joined, ...others]), []);
 });

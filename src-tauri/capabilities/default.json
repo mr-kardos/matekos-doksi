@@ -3,7 +3,8 @@
   "identifier": "default",
   "description": "Only the files the user chose (open / save dialog, double-click) can be read or written – they are added to the scope at runtime and remembered (persisted scope). Print PDFs go to the temp folder. Documents are saved by the app's own save_text_file command (atomic); renaming by rename_document.",
   "windows": [
-    "main"
+    "main",
+    "win-*"
   ],
   "permissions": [
     "core:default",
@@ -20,7 +21,7 @@
       "identifier": "fs:allow-write-file",
       "allow": [
         {
-          "path": "$TEMP/matekos-doksi-print-*"
+          "path": "$TEMP/matekos-doksi-print-*.pdf"
         }
       ]
     },
@@ -29,7 +30,7 @@
       "identifier": "opener:allow-open-path",
       "allow": [
         {
-          "path": "$TEMP/matekos-doksi-print-*"
+          "path": "$TEMP/matekos-doksi-print-*.pdf"
         }
       ]
     }

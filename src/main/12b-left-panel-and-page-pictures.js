@@ -22,14 +22,15 @@ function setNav(m) {
   if (m === 'heads') renderHeads(); else thumbsSoon(true);
 }
 function renderHeads() {
-  const box = $('#hlist'); if (box.hidden || !$('#home').hidden) return;
+  const box = $('#hlist'); if (box.hidden || !$('#home').hidden || mainEl.classList.contains('nopages')) return;
   const g = geometry(tpl), dom = editor.view.dom, top0 = dom.getBoundingClientRect().top, out = [];
-  editor.state.doc.forEach((n, pos) => {
+  editor.state.doc.descendants((n, pos) => {
     if (n.type.name !== 'heading') return;
     let text = ''; n.forEach(c => { text += c.isText ? c.text : c.type.name === 'math' ? ' … ' : c.type.name === 'tab' ? ' ' : ''; });
-    text = text.replace(/\s+/g, ' ').trim(); if (!text) return;
+    text = text.replace(/\s+/g, ' ').trim(); if (!text) return false;
     let pg = 0; try { pg = Math.max(0, Math.floor(((editor.view.coordsAtPos(pos + 1).top - top0) / scale + g.mt) / g.P)); } catch (e) { /* not laid out yet */ }
     out.push(`<button class="hl l${n.attrs.level}" data-hpos="${pos}" title="${esc(text)}"><span>${esc(text)}</span><i>${pg + (+tpl.startPage || 1)}</i></button>`);
+    return false;
   });
   box.innerHTML = out.join('') || '<div class="phint" style="padding:8px 12px">Nincs címsor a dokumentumban. A Főcím, Cím és Alcím stílusú bekezdések jelennek meg itt.</div>';
 }
@@ -65,7 +66,7 @@ function pageEnv() {
   const kids = Array.from(dom.children).map(c => ({ el: c, top: g.mt + c.offsetTop, bottom: g.mt + c.offsetTop + c.offsetHeight }));
   const sr0 = stack.getBoundingClientRect(), edr = dom.getBoundingClientRect();
   const pins = [...dom.querySelectorAll('.pinned')].map(el => {
-    const er0 = el.getBoundingClientRect(), pg = Math.floor((er0.top - sr0.top) / scale / g.P);
+    const er0 = el.getBoundingClientRect(), pg = Math.max(0, Math.min(pageCount - 1, Math.floor((er0.top - sr0.top) / scale / g.P)));
     const tx = (er0.left - edr.left) / scale, ty = (er0.top - sr0.top) / scale - (pg * g.P + g.mt);
     let top = el; while (top && top.parentNode !== dom) top = top.parentNode;
     return { el, pg, tx, ty, sig: (top ? verOf(top) : '') + '@' + Math.round(tx) + ',' + Math.round(ty) + ',' + Math.round(er0.width) };
@@ -88,6 +89,8 @@ function pagePicture(i, E, P) {
   const g = E.g, top = i * g.P;
   const tp = document.createElement('div');
   tp.className = 'tpage'; tp.style.width = g.W + 'px'; tp.style.height = g.H + 'px';
+  tp.setAttribute('aria-hidden', 'true');
+  tp.inert = true;
   tp.innerHTML = P.sheet;
   // line shading of this page
   const bands = document.createElement('div');
@@ -101,14 +104,17 @@ function pagePicture(i, E, P) {
     c.className = 'ProseMirror docbody'; c.setAttribute('style', E.style);
     c.style.position = 'absolute'; c.style.left = g.leftOf(i) + 'px'; c.style.top = (P.parts[0].top - top) + 'px'; c.style.minHeight = '0';
     for (const p of P.parts) c.appendChild(p.el.cloneNode(true));
-    // free pictures / tables are placed on their page below; working marks are not part of the page
+    // free pictures / tables are placed on their page below; working marks and duplicate IDs are not part of the miniature
     for (const x of c.querySelectorAll('.pinned')) x.style.visibility = 'hidden';
+    for (const x of c.querySelectorAll('[id]')) x.removeAttribute('id');
     for (const x of c.querySelectorAll('.spell-err,.find-hit,.tbl-active,.ProseMirror-selectednode')) x.classList.remove('spell-err', 'find-hit', 'cur', 'tbl-active', 'ProseMirror-selectednode');
     tp.appendChild(c);
   }
   // the free pictures / tables of this page, where they are on the page
   for (const { el, tx, ty } of P.myPins) {
     const cl = el.cloneNode(true);
+    cl.removeAttribute('id');
+    for (const x of cl.querySelectorAll('[id]')) x.removeAttribute('id');
     cl.classList.remove('ProseMirror-selectednode', 'tbl-active');
     const holder = document.createElement('div');
     holder.className = 'ProseMirror docbody'; holder.setAttribute('style', E.style);
@@ -119,7 +125,7 @@ function pagePicture(i, E, P) {
   return tp;
 }
 function renderThumbs() {
-  if (!$('#home').hidden || plist.hidden) return;             // not shown (home screen, or the heading list is open)
+  if (!$('#home').hidden || plist.hidden || mainEl.classList.contains('nopages')) return;             // not shown (home screen, headings list, or collapsed left panel)
   const E = pageEnv(), g = E.g, dom = E.dom;
   plist.style.setProperty('--pw', g.W); plist.style.setProperty('--ph', g.H);
   const nodes = [];

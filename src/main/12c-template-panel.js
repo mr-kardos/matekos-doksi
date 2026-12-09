@@ -85,12 +85,16 @@ document.addEventListener('change', e => {
   const r = tpl.hfRanges[+row.dataset.r], f = e.target.dataset.f; if (!r || !f) return;
   r[f] = f === 'from' || f === 'to' ? (+e.target.value || null) : e.target.value;
   if (f === 'par' && r.par === 'both') delete r.par;
-  tplChanged(); applyTpl();
+  tplChanged();
 });
 document.addEventListener('click', e => {
-  if (e.target.closest && e.target.closest('#hfRangeAdd')) { (tpl.hfRanges = tpl.hfRanges || []).push({ from: 1, to: pageCount, l: '', c: '', r: '', ...(tpl.oddEven && (hfVariant === 'odd' || hfVariant === 'even') ? { par: hfVariant } : {}) }); renderHfRanges(); tplChanged(); applyTpl(); return; }
+  if (e.target.closest && e.target.closest('#hfRangeAdd')) {
+    const sp = Math.max(1, Math.round(+tpl.startPage || 1));
+    (tpl.hfRanges = tpl.hfRanges || []).push({ from: sp, to: sp + Math.max(1, pageCount) - 1, l: '', c: '', r: '', ...(tpl.oddEven && (hfVariant === 'odd' || hfVariant === 'even') ? { par: hfVariant } : {}) });
+    renderHfRanges(); tplChanged(); return;
+  }
   const d = e.target.closest && e.target.closest('#hfRangeList [data-del]'); if (!d) return;
-  tpl.hfRanges.splice(+d.closest('.hfr').dataset.r, 1); renderHfRanges(); tplChanged(); applyTpl();
+  tpl.hfRanges.splice(+d.closest('.hfr').dataset.r, 1); renderHfRanges(); tplChanged();
 });
 /* every slider of the template panel has a number box (with arrows) beside it, one slider per row */
 function sliderValues() {
@@ -140,17 +144,72 @@ function fillPanel() {
   $$('[data-mirror-label]').forEach(s => { s.textContent = tpl.mirror ? (s.dataset.mirrorLabel === 'left' ? 'Belső margó (mm)' : 'Külső margó (mm)') : (s.dataset.mirrorLabel === 'left' ? 'Bal margó (mm)' : 'Jobb margó (mm)'); });
 }
 function tplChanged() { markDirty(); applyTpl(); saveSoon(); noteTplChange(); }
-const tplState = () => JSON.stringify({ tpl, customTpl });
+// Deduplicate large base64 images (watermarks, header/footer logos) inside template undo snapshots so tplUndo stays lightweight
+const TPL_MEDIA_REF = '__tplmedia__:';
+let tplMediaToId = new Map(), tplIdToMedia = new Map(), tplMediaSeq = 0;
+function tplState() {
+  return JSON.stringify({ tpl, customTpl }, (k, v) => {
+    if (typeof v === 'string' && v.length >= 2000 && v.startsWith('data:')) {
+      let id = tplMediaToId.get(v);
+      if (!id) { id = String(++tplMediaSeq); tplMediaToId.set(v, id); tplIdToMedia.set(id, v); }
+      return TPL_MEDIA_REF + id;
+    }
+    return v;
+  });
+}
+function parseTplState(state) {
+  return JSON.parse(state, (k, v) => (typeof v === 'string' && v.startsWith(TPL_MEDIA_REF)) ? (tplIdToMedia.get(v.slice(TPL_MEDIA_REF.length)) ?? '') : v);
+}
+// Track exact text undo/redo steps on top of template history entries so unifiedUndo/Redo keep working past ProseMirror's 100-step depth cap
+queueMicrotask(() => {
+  const histHead = st => {
+    const hp = st.plugins.find(p => p.key && p.key.startsWith('history$'));
+    const hs = hp && hp.getState(st);
+    const items = hs && hs.done && hs.done.items;
+    return items && items.values ? items.values[items.values.length - 1] : null;
+  };
+  editor.registerPlugin(new Plugin({
+    state: {
+      init: () => null,
+      apply(tr, _prev, oldState, newState) {
+        if (!tr.docChanged || tr.getMeta('addToHistory') === false) return null;
+        const hm = tr.getMeta('history$');
+        if (hm) {
+          if (hm.redo) {
+            if (tplUndo.length) tplUndo[tplUndo.length - 1].editsAfter++;
+            if (tplRedo.length && tplRedo[tplRedo.length - 1].redosAfter > 0) tplRedo[tplRedo.length - 1].redosAfter--;
+          } else {
+            if (tplUndo.length && tplUndo[tplUndo.length - 1].editsAfter > 0) tplUndo[tplUndo.length - 1].editsAfter--;
+            if (tplRedo.length) tplRedo[tplRedo.length - 1].redosAfter++;
+          }
+          return null;
+        }
+        const top = tplUndo[tplUndo.length - 1];
+        if (top) {
+          const d0 = undoDepth(oldState), d1 = undoDepth(newState);
+          if (top.closed || d1 > d0 || (d0 >= 100 && histHead(newState) !== histHead(oldState))) {
+            top.editsAfter++;
+            top.closed = false;
+          }
+        }
+        return null;
+      }
+    }
+  }));
+});
 /** A new document (opened, new, imported): the template history starts again. */
-function resetTplHistory() { tplSaved = tplState(); tplUndo = []; tplRedo = []; }
+function resetTplHistory() {
+  tplMediaToId = new Map(); tplIdToMedia = new Map();
+  tplSaved = tplState(); tplUndo = []; tplRedo = [];
+}
 /** The template was changed: one undo step (a dragged slider or quick typing in a box counts as one). */
 function noteTplChange() {
   if (tplRestoring) return;
   const now = tplState(); if (now === tplSaved) return;
-  const last = tplUndo[tplUndo.length - 1], t = Date.now(), depth = undoDepth(editor.state);
-  if (last && t - last.at < 800 && last.depth === depth) last.at = t;
+  const last = tplUndo[tplUndo.length - 1], t = Date.now();
+  if (last && t - last.at < 800 && last.editsAfter === 0) last.at = t;
   else {
-    tplUndo.push({ before: tplSaved, depth, at: t }); if (tplUndo.length > 100) tplUndo.shift();
+    tplUndo.push({ before: tplSaved, editsAfter: 0, closed: true, at: t }); if (tplUndo.length > 100) tplUndo.shift();
     try { editor.view.dispatch(closeHistory(editor.state.tr)); } catch (e) { /* text typed after this is a step of its own */ }
   }
   tplSaved = now; tplRedo = [];
@@ -160,7 +219,7 @@ function restoreTpl(state) {
   tplRestoring = true;
   try {
     if (hfOpen) closeHF();
-    const st = JSON.parse(state);
+    const st = parseTplState(state);
     tpl = normalizeTpl(st.tpl); customTpl = st.customTpl || null;
     fillPanel(); applyTpl(true); markDirty(); saveSoon();
   } finally { tplRestoring = false; }
@@ -168,16 +227,16 @@ function restoreTpl(state) {
 }
 function unifiedUndo() {
   const top = tplUndo[tplUndo.length - 1];
-  if (top && undoDepth(editor.state) <= top.depth) {
-    tplUndo.pop(); tplRedo.push({ after: tplSaved, redo: redoDepth(editor.state) });
+  if (top && (top.editsAfter <= 0 || undoDepth(editor.state) === 0)) {
+    tplUndo.pop(); tplRedo.push({ after: tplSaved, redosAfter: 0 });
     restoreTpl(top.before); toast('Sablonmódosítás visszavonva'); return true;
   }
   return editor.chain().focus(null, { scrollIntoView: false }).undo().run();
 }
 function unifiedRedo() {
   const top = tplRedo[tplRedo.length - 1];
-  if (top && redoDepth(editor.state) <= top.redo) {
-    tplRedo.pop(); tplUndo.push({ before: tplSaved, depth: undoDepth(editor.state), at: 0 });
+  if (top && (top.redosAfter <= 0 || redoDepth(editor.state) === 0)) {
+    tplRedo.pop(); tplUndo.push({ before: tplSaved, editsAfter: 0, closed: true, at: 0 });
     restoreTpl(top.after); toast('Sablonmódosítás újra'); return true;
   }
   return editor.chain().focus(null, { scrollIntoView: false }).redo().run();
@@ -186,7 +245,7 @@ function onPanelInput(e) {
   const el = e.target;
   if (el.dataset && (el.dataset.flkind || el.dataset.flval)) {          // style: first line indent / hanging indent
     const key = el.dataset.flkind || el.dataset.flval, st = tpl.styles[key], card = el.closest('.stcard');
-    const kind = card.querySelector('[data-flkind]').value, v = Math.max(0, parseFloat(String(card.querySelector('[data-flval]').value).replace(',', '.')) || 0);
+    const kind = card.querySelector('[data-flkind]').value, v = Math.min(5, Math.max(0, parseFloat(String(card.querySelector('[data-flval]').value).replace(',', '.')) || 0));
     const oldHang = +st.firstLine < 0 ? -st.firstLine : 0, base = Math.max(0, (+st.indentLeft || 0) - oldHang);
     if (kind === 'none' || !v) { st.firstLine = 0; st.indentLeft = base; }
     else if (kind === 'first') { st.firstLine = v; st.indentLeft = base; }
@@ -197,12 +256,27 @@ function onPanelInput(e) {
   const k = el.dataset && el.dataset.k; if (!k) return;
   if (el.tagName === 'TEXTAREA') { setPath(tpl, k, el.value); tplChanged(); return; }
   let v = el.type === 'checkbox' ? el.checked : (el.type === 'number' || el.type === 'range') ? parseFloat(el.value) : el.value;
-  if (typeof v === 'number' && isNaN(v)) return;
+  if (typeof v === 'number' && !Number.isFinite(v)) return;
   if (el.type === 'radio' && !el.checked) return;
+  if (typeof v === 'number') {
+    const min = el.min !== '' ? parseFloat(el.min) : -Infinity;
+    const max = el.max !== '' ? parseFloat(el.max) : Infinity;
+    // On final change (or for style size/line that must never hit 0), enforce bounds so layout cannot collapse
+    if (e.type === 'change' || el.type === 'range' || /^styles\.\w+\.(size|line)$/.test(k)) {
+      const clamped = Math.max(min, Math.min(max, v));
+      if (clamped !== v) { v = clamped; if (e.type === 'change') el.value = String(clamped); }
+    } else if (v < min || v > max) {
+      return;  // still typing a multi-digit number: wait for valid range or change event
+    }
+  }
   setPath(tpl, k, v);
+  if (/^(margins\.|gutter$|pageW$|pageH$)/.test(k) && e.type === 'change') {
+    tpl = normalizeTpl(tpl);
+    fillPanel();
+  }
   if (el.type === 'color') { const dot = el.parentElement.querySelector('.dot'); if (dot) dot.style.setProperty('--c', v); }
   if (k === 'oddEven' || k === 'firstDiff' || k === 'mirror' || k === 'wm.type' || k === 'page') fillPanel();
-  if ((/^styles\.\w+\.font$/.test(k) || /^(header|footer)Font$/.test(k)) && v) loadTextFamily(v).then(() => relayout(30));
+  if ((/^styles\.\w+\.font$/.test(k) || /^(header|footer)Font$/.test(k) || k === 'cap.font') && v) loadTextFamily(v).then(() => relayout(30));
   if (k === 'oddEven' || k === 'firstDiff') { if (hfOpen) closeHF(); }
   tplChanged();
 }
@@ -215,9 +289,9 @@ props.addEventListener('click', e => {
     const k = ta.dataset.sttabadd, card = ta.closest('.stcard'), v = parseFloat(String(card.querySelector('[data-sttabpos]').value).replace(',', '.'));
     if (!(v > 0 && v < 60)) return;
     const st = tpl.styles[k]; st.tabs = [...(st.tabs || []).filter(t => t.pos !== v), { pos: v, align: card.querySelector('[data-sttabal]').value, ...(card.querySelector('[data-sttablead]').value ? { leader: card.querySelector('[data-sttablead]').value } : {}) }].sort((a, b) => a.pos - b.pos);
-    styleRows(); tplChanged(); relayout(0); return;
+    fillPanel(); tplChanged(); relayout(0); return;
   }
-  if (td) { const [k, i] = td.dataset.sttabdel.split(':'); tpl.styles[k].tabs.splice(+i, 1); styleRows(); tplChanged(); relayout(0); return; }
+  if (td) { const [k, i] = td.dataset.sttabdel.split(':'); tpl.styles[k].tabs.splice(+i, 1); fillPanel(); tplChanged(); relayout(0); return; }
   const tg = e.target.closest('[data-sttoggle]');
   if (tg) { openStyle = openStyle === tg.dataset.sttoggle ? '' : tg.dataset.sttoggle; for (const c of $$('#styleRows .stcard')) c.classList.toggle('open', c.dataset.style === openStyle); return; }
   const al = e.target.closest('[data-stalign]');
@@ -252,20 +326,33 @@ function presetName() {
 $('#presetBox').addEventListener('click', async e => {
   if (e.target.closest('#tplUpdate')) {
     if (!customTpl) return;
+    safeFlushHF();
     try {
       const t = JSON.parse(JSON.stringify(tpl)); delete t.preset;
-      const n = await updateTemplateFile(customTpl.path || null, { name: customTpl.name, tpl: t });
+      let n = null;
+      if (customTpl.path) {
+        try { n = await updateTemplateFile(customTpl.path, { name: customTpl.name, tpl: t }); }
+        catch (err) {
+          // Path from another machine or outside scope: fall back to a Save As dialog for the template
+          n = await saveTemplateFile({ name: customTpl.name, tpl: t }, customTpl.name);
+          if (n) customTpl.path = templateFilePath();
+        }
+      } else {
+        n = await saveTemplateFile({ name: customTpl.name, tpl: t }, customTpl.name);
+        if (n) customTpl.path = templateFilePath();
+      }
       if (n) { customTpl.tpl = t; markDirty(); saveSoon(); toast('Sablonfájl frissítve: ' + n); }
     } catch (err) { toast('A sablonfájl frissítése nem sikerült: ' + errText(err)); }
     return;
   }
   if (e.target.closest('#tplToFile')) {
+    safeFlushHF();
     try {
       const t = JSON.parse(JSON.stringify(tpl)); delete t.preset;
       const n = await saveTemplateFile({ name: customTpl && tpl.preset === 'custom' ? customTpl.name : docTitle() + ' sablon', tpl: t }, (customTpl && tpl.preset === 'custom' ? customTpl.name : docTitle() + ' sablon'));
       if (n) {
         if (customTpl && tpl.preset !== 'custom' && !await confirmBox(`A dokumentumban már van egy sablonfájl („${customTpl.name}”). Egyszerre csak egy lehet – ez lép a helyére: „${n.replace(/\.mdsab$/i, '')}”?`, 'Csere')) { toast('Sablon elmentve: ' + n); return; }
-        customTpl = { name: n.replace(/\.mdsab$/i, ''), tpl: t, path: templateFilePath() }; tpl.preset = 'custom'; presetName(); markDirty(); saveSoon();
+        customTpl = { name: n.replace(/\.mdsab$/i, ''), tpl: t, path: templateFilePath() }; tpl.preset = 'custom'; presetName(); markDirty(); saveSoon(); noteTplChange();
         toast('Sablon elmentve és használatban: ' + n);
       }
     } catch (err) { toast('A sablon mentése nem sikerült: ' + errText(err)); }
