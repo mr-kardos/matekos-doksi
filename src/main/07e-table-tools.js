@@ -1,8 +1,14 @@
 /* table tools */
 function curTable() {
   if (tblCtx) {
-    const table = editor.state.doc.nodeAt(tblCtx.pos);
-    if (table && table.type.name === 'table') return { table, pos: tblCtx.pos, start: tblCtx.pos + 1, map: TableMap.get(table), rect: tblCtx.rect };
+    const table = tblCtx.pos >= 0 && tblCtx.pos < editor.state.doc.content.size ? editor.state.doc.nodeAt(tblCtx.pos) : null;
+    if (table && table.type.name === 'table') {
+      const map = TableMap.get(table), r = tblCtx.rect;
+      if (r && r.left >= 0 && r.top >= 0 && r.right <= map.width && r.bottom <= map.height) {
+        return { table, pos: tblCtx.pos, start: tblCtx.pos + 1, map, rect: r };
+      }
+    }
+    tblCtx = null;
   }
   return tableContext(editor.state);
 }
@@ -22,8 +28,9 @@ function forCells(scope, fn) {
   const tr = editor.state.tr, seen = new Set();
   for (let row = r.top; row < r.bottom; row++) for (let col = r.left; col < r.right; col++) {
     const rel = map.map[row * map.width + col];
-    if (seen.has(rel)) continue; seen.add(rel);
+    if (rel == null || seen.has(rel)) continue; seen.add(rel);
     const node = table.nodeAt(rel);
+    if (!node) continue;
     const attrs = fn(node, row, col);
     if (attrs) tr.setNodeMarkup(start + rel, undefined, { ...node.attrs, ...attrs });
   }
@@ -79,7 +86,9 @@ $('#tpWidth').addEventListener('change', e => {
   reselectCells(curTable());
 });
 $('#tpRowH').addEventListener('change', e => {
-  const v = e.target.value === '' ? null : Math.max(3, +e.target.value);
+  const raw = parseFloat(String(e.target.value).replace(',', '.'));
+  if (e.target.value !== '' && !Number.isFinite(raw)) return;
+  const v = e.target.value === '' ? null : Math.max(3, raw);
   const c = curTable(); if (!c) return;
   const tr = editor.state.tr;
   c.table.forEach((row, o, i) => { if (i >= c.rect.top && i < c.rect.bottom) tr.setNodeMarkup(c.start + o, undefined, { ...row.attrs, height: v }); });
@@ -87,8 +96,31 @@ $('#tpRowH').addEventListener('change', e => {
   reselectCells(curTable());
 });
 $('#tpColW').addEventListener('change', e => {
-  const v = e.target.value === '' ? null : Math.round(Math.max(5, +e.target.value) * MM);
-  forCells('cols', n => n.attrs.colspan === 1 ? { colwidth: v ? [v] : null } : null);
+  const raw = parseFloat(String(e.target.value).replace(',', '.'));
+  if (e.target.value !== '' && !Number.isFinite(raw)) return;
+  const v = e.target.value === '' ? null : Math.round(Math.max(5, raw) * MM);
+  const c = curTable(); if (!c) return;
+  const { map, rect, start, table } = c;
+  const tr = editor.state.tr, seen = new Set();
+  for (let row = 0; row < map.height; row++) {
+    for (let col = rect.left; col < rect.right; col++) {
+      const rel = map.map[row * map.width + col];
+      if (rel == null || seen.has(rel)) continue; seen.add(rel);
+      const node = table.nodeAt(rel); if (!node) continue;
+      const cs = node.attrs.colspan || 1;
+      if (cs === 1) {
+        tr.setNodeMarkup(start + rel, undefined, { ...node.attrs, colwidth: v ? [v] : null });
+      } else {
+        const box = map.findCell(rel);
+        const cw = Array.isArray(node.attrs.colwidth) ? node.attrs.colwidth.slice(0, cs) : new Array(cs).fill(0);
+        while (cw.length < cs) cw.push(0);
+        for (let k = Math.max(box.left, rect.left); k < Math.min(box.right, rect.right); k++) cw[k - box.left] = v || 0;
+        tr.setNodeMarkup(start + rel, undefined, { ...node.attrs, colwidth: cw.some(x => x > 0) ? cw : null });
+      }
+    }
+  }
+  if (tr.docChanged) editor.view.dispatch(tr);
+  reselectCells(curTable());
 });
 let borderScope = 'cells';
 $('#popBorders').addEventListener('click', e => {

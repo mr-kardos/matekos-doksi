@@ -25,10 +25,13 @@ async function insertImageFile(file, pos) {
   if (typeof pos === 'number') editor.chain().focus().insertContentAt(pos, node).run();
   else ch().insertContent(node).run();
 }
-$('#fileIn').addEventListener('change', async e => { const files = Array.from(e.target.files); e.target.value = ''; for (const f of files) await insertImageFile(f); });
+$('#fileIn').addEventListener('change', async e => {
+  const files = Array.from(e.target.files); e.target.value = '';
+  for (const f of files) { try { await insertImageFile(f); } catch (err) { toast('A kép beolvasása nem sikerült.'); } }
+});
 function pickImage(maxSide, cb) {
   const inp = $('#pickIn');
-  inp.onchange = async () => { const f = inp.files[0]; inp.value = ''; if (f) cb(await prepImage(f, maxSide)); };
+  inp.onchange = async () => { const f = inp.files[0]; inp.value = ''; if (f) { try { cb(await prepImage(f, maxSide)); } catch (err) { toast('A kép beolvasása nem sikerült.'); } } };
   inp.click();
 }
 

@@ -1,8 +1,9 @@
 // Formatting marks (the eye button, "Lektor mód"): green signs drawn ABOVE the text in their own layer – they never take
 // space in the document, cannot be clicked and are never printed or exported.
-const SKIP = '.math,.lm,.pg-sp,.pg-spb,.ibar,.isize,.ih,.mpending,.pagebreak,.tab,.icap';
+const SKIP = '.math,.lm,.pg-sp,.pg-spb,.pin-sp,.ibar,.isize,.ih,.mpending,.pagebreak,.tab,.icap';
 const CM = 96 / 2.54;
 const cm = px => (Math.round(px / CM * 100) / 100).toString().replace('.', ',');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 let cellFilter = null;                  // td -> is it in the column the cursor is in
 export function setCellFilter(fn) { cellFilter = fn; }
@@ -61,12 +62,22 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
   if (opts.text || opts.para) for (const b of editorDom.querySelectorAll('p,h1,h2,h3')) {
     if (b.closest('.hf')) continue;
     if (b.classList.contains('lm-collapsed') || b.closest('li[data-ghost]') === b.parentElement && b === b.parentElement.firstElementChild && b.parentElement.hasAttribute('data-ghost') || b.getBoundingClientRect().height < 1) continue;   // hidden holder lines
-    range.selectNodeContents(b);
-    const rects = Array.from(range.getClientRects()).filter(q => q.width > 0 || q.height > 0);
+    // Collect content rects excluding list markers and pagination/pin spacers so empty list items don't place ¶ on .lm
+    const rects = [];
+    for (let ch = b.firstChild; ch; ch = ch.nextSibling) {
+      if (ch.nodeType === 1 && ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap')) continue;
+      range.selectNode(ch);
+      for (const q of range.getClientRects()) if (q.width > 0 || q.height > 0) rects.push(q);
+    }
     const last = rects[rects.length - 1], br = b.getBoundingClientRect(), cs = getComputedStyle(b);
+    let hasContent = false;
+    for (let ch = b.firstChild; ch; ch = ch.nextSibling) {
+      if (ch.nodeType === 3 && ch.data.length) { hasContent = true; break; }
+      if (ch.nodeType === 1 && !ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap,br.ProseMirror-trailingBreak')) { hasContent = true; break; }
+    }
     let x, y;
-    if (last && b.textContent.length) { x = X(last.right) + 1; y = Y(last.top + last.height / 2); }
-    else { x = X(br.left + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.textIndent) || 0)); y = Y(br.top + (parseFloat(cs.paddingTop) || 0)) + (parseFloat(cs.lineHeight) || 20) / 2; }
+    if (last && hasContent) { x = X(last.right) + 1; y = Y(last.top + last.height / 2); }
+    else { x = X(br.left) + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.textIndent) || 0); y = Y(br.top) + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.lineHeight) || 20) / 2; }
     if (opts.text) put('par', x, y, '¶');
     // in a table: indents and spacing only in the column being worked in (otherwise they would cover the table)
     const cellEl = b.closest('td,th');
@@ -75,7 +86,7 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
       // indentation: from the margin to where the text starts, at the height of the text; labels in the margins
       const ml = parseFloat(cs.marginLeft) || 0, mr = parseFloat(cs.marginRight) || 0, ti = parseFloat(cs.textIndent) || 0, hang = parseFloat(b.getAttribute('data-hang')) || 0;
       const pl = parseFloat(cs.paddingLeft) || 0;
-      const first = rects[0], mid = first ? Y(first.top + first.height / 2) : Y(br.top + (parseFloat(cs.paddingTop) || 0)) + (parseFloat(cs.lineHeight) || 20) / 2;
+      const first = rects[0], mid = first ? Y(first.top + first.height / 2) : Y(br.top) + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.lineHeight) || 20) / 2;
       const second = rects.find(q => first && q.top > first.bottom - 1), mid2 = second ? Y(second.top + second.height / 2) : mid;
       // a list item's first line hangs too: the room of its symbol up to the text
       const listFirst = !hang && b.parentElement && b.parentElement.tagName === 'LI' && b.parentElement.firstElementChild === b;
@@ -126,7 +137,8 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
         if (ss.letterSpacing && ss.letterSpacing !== 'normal') { const v = parseFloat(ss.letterSpacing); if (Math.abs(v - (+st.letter || 0)) > 0.01) n2.push('betűköz ' + String(v).replace('.', ',') + ' pt'); }
         if (!n2.length) continue;
         const rs = Array.from(sp.getClientRects()).filter(q => q.width > 0);
-        rs.forEach((q, k) => out.push(`<span class="mk-run" style="left:${X(q.left)}px;top:${Y(q.top)}px;width:${q.width / scale}px;height:${q.height / scale}px">${k === 0 ? `<i>${n2.join(' · ')}</i>` : ''}</span>`));
+        const label = esc(n2.join(' · '));
+        rs.forEach((q, k) => out.push(`<span class="mk-run" style="left:${X(q.left)}px;top:${Y(q.top)}px;width:${q.width / scale}px;height:${q.height / scale}px">${k === 0 ? `<i>${label}</i>` : ''}</span>`));
       }
     }
   }

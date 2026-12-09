@@ -1,6 +1,8 @@
 import { MM, geometry, variantFor } from './template.js';
 
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const safeCssColor = (c, fb = '#59616b') => { const s = String(c ?? '').trim(); return /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.,%\s]+\)|[a-z]{3,20})$/i.test(s) ? s : fb; };
+const safeCssFont = f => { const s = String(f ?? '').trim(); return /^[a-z0-9_-]{1,40}$/i.test(s) ? s : ''; };
 
 
 /** HTML of the header/footer texts (rendered from their small documents by the app). */
@@ -14,10 +16,11 @@ function hfHTML(kind, v, slot, i, n, tpl, title, g) {
   const im = slot.img || {};
   const cells = (HF[kind] || {})[v] || {};
   const isH = kind === 'header', key = isH ? 'hdr' : 'ftr';
-  // measured from the paper's edges; the gutter is added on the inside edge (as for the main text)
+  // measured from the paper's edges; with mirrored margins hfLeft/hfRight swap on even pages and gutter is on the inside edge
   const gut = (+tpl.gutter || 0) * MM, insideLeft = !tpl.mirror || (i + Math.max(1, Math.round(+tpl.startPage || 1)) - 1) % 2 === 0;
-  const L = (+tpl.hfLeft || 0) * MM + (insideLeft ? gut : 0), R = (+tpl.hfRight || 0) * MM + (insideLeft ? 0 : gut);
-  const size = isH ? tpl.headerSize : tpl.footerSize, color = isH ? tpl.headerColor : tpl.footerColor, fam = isH ? tpl.headerFont : tpl.footerFont;
+  const hfL = +tpl.hfLeft || 0, hfR = +tpl.hfRight || 0;
+  const L = (insideLeft ? hfL : hfR) * MM + (insideLeft ? gut : 0), R = (insideLeft ? hfR : hfL) * MM + (insideLeft ? 0 : gut);
+  const size = isH ? tpl.headerSize : tpl.footerSize, color = safeCssColor(isH ? tpl.headerColor : tpl.footerColor), fam = safeCssFont(isH ? tpl.headerFont : tpl.footerFont);
   const anchor = isH ? `top:${tpl.headerDist * MM}px` : `bottom:${tpl.footerDist * MM}px`;
   const mid = Math.max(10, Math.min(80, +tpl.hfMid || 34)), side = (100 - mid) / 2;
   const pic = p => im[p] && im[p].src ? `<img class="hfimg" src="${esc(im[p].src)}" alt="" style="height:${(+im[p].h || 10) * MM}px">` : '';
@@ -28,14 +31,14 @@ function hfHTML(kind, v, slot, i, n, tpl, title, g) {
   const txt = p => rng ? (rng[p] ? fill(esc(rng[p]), i, n, title) : '') : fill(cells[p], i, n, title);
   const cell = (p, w) => `<div class="hfc hfc-${p}" style="width:${w}%">${p === 'r' ? '' : pic(p)}<div class="hf-text" data-cell="${p}"${rng ? ' data-range="1"' : ''}>${txt(p)}</div>${p === 'r' ? pic(p) : ''}</div>`;
   const line = isH ? tpl.headerLine : tpl.footerLine;
-  return `<div class="hf ${key}${line ? (isH ? ' rb' : ' rt') : ''}" data-hf="${kind}" data-v="${v}" data-i="${i}" style="left:${L}px;right:${R}px;${anchor};font-size:${+size || 9}pt;color:${esc(color || '#59616b')}${fam ? `;font-family:'MP ${esc(fam)}', var(--doc-font)` : ''}">`
+  return `<div class="hf ${key}${line ? (isH ? ' rb' : ' rt') : ''}" data-hf="${kind}" data-v="${v}" data-i="${i}" style="left:${L}px;right:${R}px;${anchor};font-size:${+size || 9}pt;color:${color}${fam ? `;font-family:'MP ${fam}', var(--doc-font)` : ''}">`
     + cell('l', side) + cell('c', mid) + cell('r', side) + '</div>';
 }
 
 function wmHTML(tpl, g) {
   const w = tpl.wm;
   if (w.type === 'text' && w.text) {
-    return `<div class="wm" data-wm="text"><span style="font-size:${+w.size}px;opacity:${+w.opacity};color:${esc(w.color)};transform:rotate(${+w.angle}deg)">${esc(w.text)}</span></div>`;
+    return `<div class="wm" data-wm="text"><span style="font-size:${+w.size || 120}px;opacity:${+w.opacity || 0.07};color:${safeCssColor(w.color, '#1f5f74')};transform:rotate(${+w.angle || 0}deg)">${esc(w.text)}</span></div>`;
   }
   if (w.type === 'image' && w.img) {
     return `<div class="wm" data-wm="image"><img src="${esc(w.img)}" alt="" style="width:${(+w.imgWidth || 60) / 100 * g.W}px;opacity:${+w.opacity};transform:rotate(${+w.imgAngle || 0}deg)"></div>`;

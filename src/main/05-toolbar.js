@@ -41,7 +41,16 @@ const COMMANDS = {
   superscript: () => ch().toggleSuperscript().run(),
   subscript: () => ch().toggleSubscript().run(),
   upper: () => isUpper() ? ch().unsetUppercase().run() : ch().setUppercase().run(),
-  clearFormat: () => ch().unsetAllMarks().run(),
+  clearFormat: () => {
+    const ed = AE(), st = ed.state, { from, to, empty } = st.selection;
+    const FORMAT = ['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript', 'highlight', 'textStyle', 'lineShade'];
+    const tr = st.tr;
+    for (const name of FORMAT) {
+      const m = st.schema.marks[name]; if (!m) continue;
+      if (empty) tr.removeStoredMark(m); else tr.removeMark(from, to, m);
+    }
+    ed.view.dispatch(tr); ed.view.focus();
+  },
   alignLeft: () => ch().setTextAlign('left').run(),
   alignCenter: () => ch().setTextAlign('center').run(),
   alignRight: () => ch().setTextAlign('right').run(),
@@ -51,7 +60,7 @@ const COMMANDS = {
   indent: () => AE().isActive('listItem') ? (changeListLevel(AE().view, 1), AE().view.focus()) : ch().shiftIndent(0.8).run(),
   outdent: () => AE().isActive('listItem') ? (changeListLevel(AE().view, -1), AE().view.focus()) : ch().shiftIndent(-0.8).run(),
   image: () => $('#fileIn').click(),
-  pageBreak: () => ch().setPageBreak().run(),
+  pageBreak: () => { if (!ch().setPageBreak().run()) toast('Táblázaton belül nem szúrható be oldaltörés.'); },
   toc: () => showPop('popToc', $('[data-pop="popMore"]')),
   math: () => openMath(null, null),
   painter: () => {
@@ -114,6 +123,7 @@ function updateToolbar() {
     $('#styleSel').value = AE().isActive('heading', { level: 1 }) ? 'h1' : AE().isActive('heading', { level: 2 }) ? 'h2' : AE().isActive('heading', { level: 3 }) ? 'h3' : 'p';
     updateImgBar();
     $('#tableBar').hidden = !AE().isActive('table') || !$('#imgBar').hidden;
+    syncCtxSpace();
     if (!$('#tableBar').hidden) fillTableFields();
     for (const b of $$('#tableBar [data-valign]')) b.classList.toggle('on', (AE().getAttributes('tableCell').vAlign || AE().getAttributes('tableHeader').vAlign || 'top') === b.dataset.valign);
   });
@@ -122,9 +132,9 @@ for (const bar of [$('#ribbon'), $('#tableBar'), $('.b1left')]) {
   bar.addEventListener('mousedown', e => { if (e.target.closest('button') && !e.target.closest('[data-pop="popFile"],[data-pop="popExport"],[data-pop="popSave"],#bSave')) e.preventDefault(); });
   bar.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.pop) return showPop(b.dataset.pop, b);
     if (hfEd && (['math', 'image', 'pageBreak', 'toc', 'bulletList', 'orderedList', 'indent', 'outdent', 'twoCols'].includes(b.dataset.cmd) || ['popTable', 'popShade', 'popBullet', 'popNum'].includes(b.dataset.pop)))
       return toast('Az élőfejben és az élőlábban ez nem használható.');
+    if (b.dataset.pop) return showPop(b.dataset.pop, b);
     if (b.dataset.cmd && COMMANDS[b.dataset.cmd]) return COMMANDS[b.dataset.cmd]();
     if (b.dataset.tbl) return tableCmd(b.dataset.tbl);
     if (b.dataset.valign) return ch().setCellAttribute('vAlign', b.dataset.valign).run();
@@ -166,17 +176,40 @@ function twoColumns() {
   const st = editor.state, S = st.schema, { $from, $to, empty } = st.selection;
   const cell = content => S.nodes.tableCell.create({ colspan: 1, rowspan: 1, borderWidth: 0, vAlign: 'top' }, content.length ? content : [S.nodes.paragraph.create()]);
   const table = (a, b) => S.nodes.table.create({ padV: 0, padH: 0 }, [S.nodes.tableRow.create(null, [cell(a), cell(b)])]);
-  const inTable = (() => { for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.spec.tableRole) return true; return false; })();
-  if (empty || inTable || $from.depth < 1) { editor.view.dispatch(st.tr.replaceSelectionWith(table([], [])).scrollIntoView()); editor.view.focus(); return; }
+  const posInTable = $p => { for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.spec.tableRole) return true; return false; };
+  if (empty || posInTable($from) || posInTable($to) || $from.depth < 1) {
+    if (posInTable($from) || posInTable($to)) { toast('Táblázaton belül nem hozható létre két hasáb.'); return; }
+    editor.view.dispatch(st.tr.replaceSelectionWith(table([], [])).scrollIntoView()); editor.view.focus(); return;
+  }
   // the whole top-level blocks the selection touches
   const i0 = $from.index(0), i1 = $to.index(0);
   const blocks = []; for (let i = i0; i <= i1; i++) blocks.push(st.doc.child(i));
+  if (blocks.some(b => b.type.name === 'table')) { toast('A kijelölés táblázatot tartalmaz – két hasábba nem tehető.'); return; }
   const from = $from.before(1), to = $to.after(1);
+  // compute real start number of any orderedList in blocks (respecting cont: true and ignoring ghost items)
+  const startOf = listNode => {
+    if (listNode.type.name !== 'orderedList' || !listNode.attrs.cont) return listNode.attrs.start ?? 1;
+    const sty = listNode.attrs.numStyle || listDefaults.num;
+    let end = 0;
+    for (let i = 0; i < st.doc.childCount; i++) {
+      const ch0 = st.doc.child(i);
+      if (ch0 === listNode) break;
+      if (ch0.type.name === 'orderedList' && (ch0.attrs.numStyle || listDefaults.num) === sty) {
+        const s0 = ch0.attrs.cont ? end + 1 : (ch0.attrs.start ?? 1);
+        let cnt = 0; ch0.forEach(it => { if (!it.attrs.ghost) cnt++; });
+        end = s0 + cnt - 1;
+      }
+    }
+    return end + 1;
+  };
   // units: a block, or one item of a list
   const units = [];
   for (const b of blocks) {
-    if ((b.type.name === 'bulletList' || b.type.name === 'orderedList') && b.childCount > 1) b.forEach((it, o, k) => units.push({ list: b, item: it, k }));
-    else units.push({ node: b });
+    if ((b.type.name === 'bulletList' || b.type.name === 'orderedList') && b.childCount > 1) {
+      const baseStart = startOf(b);
+      let realIdx = 0;
+      b.forEach(it => { units.push({ list: b, item: it, baseStart, realIdx, isFirst: realIdx === 0 && !it.attrs.ghost }); if (!it.attrs.ghost) realIdx++; });
+    } else units.push({ node: b });
   }
   const half = Math.ceil(units.length / 2);
   const toBlocks = us => {
@@ -184,9 +217,9 @@ function twoColumns() {
     for (const u of us) {
       if (u.node) { out.push(u.node); cur = null; continue; }
       if (cur && cur.src === u.list) { cur.items.push(u.item); continue; }
-      cur = { src: u.list, first: u.k, items: [u.item] }; out.push(cur);
+      cur = { src: u.list, baseStart: u.baseStart, first: u.realIdx, items: [u.item] }; out.push(cur);
     }
-    return out.map(x => x.src ? x.src.type.create({ ...x.src.attrs, ...(x.src.type.name === 'orderedList' ? { start: (x.src.attrs.start ?? 1) + x.first, cont: false } : {}) }, x.items) : x);
+    return out.map(x => x.src ? x.src.type.create({ ...x.src.attrs, ...(x.src.type.name === 'orderedList' ? { start: x.baseStart + x.first, cont: false } : {}) }, x.items) : x);
   };
   const tbl = table(toBlocks(units.slice(0, half)), toBlocks(units.slice(half)));
   const tr = st.tr.replaceWith(from, to, tbl);

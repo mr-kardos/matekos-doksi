@@ -68,7 +68,7 @@ $('#imgOpR').addEventListener('input', e => { $('#imgOpN').value = e.target.valu
 $('#imgOpR').addEventListener('change', e => setOp(+e.target.value));
 $('#imgOpN').addEventListener('change', e => setOp(+e.target.value));
 const setRad = v => { const d = selImgDom(); if (d && Number.isFinite(v)) d._kv.setRadius(Math.min(50, Math.max(0, v))); };
-$('#imgRadR').addEventListener('input', e => { $('#imgRadN').value = e.target.value; const d = selImgDom(); if (d) d.style.borderRadius = e.target.value + '%'; });
+$('#imgRadR').addEventListener('input', e => { $('#imgRadN').value = e.target.value; const d = selImgDom(); if (d && d._kv) d._kv.previewRadius(+e.target.value); });
 $('#imgRadR').addEventListener('change', e => setRad(+e.target.value));
 $('#imgRadN').addEventListener('change', e => setRad(+e.target.value));
 $('#imgWrapSel').addEventListener('change', e => { const d = selImgDom(); if (d) d._kv.setWrap(e.target.value); });
@@ -76,11 +76,17 @@ $('#imgWrapSel').addEventListener('change', e => { const d = selImgDom(); if (d)
 $('#imgCap').addEventListener('mousedown', e => e.preventDefault());       // the picture stays selected
 $('#imgCap').addEventListener('click', e => showPop('popImgCap', e.currentTarget));
 $('#popImgCap').onopen = () => { const d = selImgDom(), a = d ? d._kv.node().attrs : {}; $('#capTopIn').value = a.capTop || ''; $('#capBotIn').value = a.capBot || ''; setTimeout(() => $('#capTopIn').focus(), 0); };
-function setCaptions() {   // applied with the OK button (or Enter)
+function setCaptions() {   // applied with the OK button (or Enter); keeps the picture selected
   const sel = editor.state.selection; if (!(sel.node && sel.node.type.name === 'image')) return;
   const capTop = $('#capTopIn').value.trim(), capBot = $('#capBotIn').value.trim();
-  if (capTop === (sel.node.attrs.capTop || '') && capBot === (sel.node.attrs.capBot || '')) return;
-  editor.view.dispatch(editor.state.tr.setNodeMarkup(sel.from, undefined, { ...sel.node.attrs, capTop, capBot }));
+  if (capTop === (sel.node.attrs.capTop || '') && capBot === (sel.node.attrs.capBot || '')) {
+    if (!editor.view.hasFocus()) editor.view.dom.focus({ preventScroll: true });
+    return;
+  }
+  const tr = editor.state.tr.setNodeMarkup(sel.from, undefined, { ...sel.node.attrs, capTop, capBot });
+  tr.setSelection(NodeSelection.create(tr.doc, sel.from));
+  editor.view.dispatch(tr);
+  if (!editor.view.hasFocus()) editor.view.dom.focus({ preventScroll: true });
 }
 for (const id of ['#capTopIn', '#capBotIn']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); setCaptions(); closePops(); } });
 $('#capOk').addEventListener('click', () => { setCaptions(); closePops(); });
@@ -160,7 +166,9 @@ $('#tblHandles').addEventListener('pointerdown', e => {
   const mv = ev => {
     let gx = r0.left + ev.clientX - sx, gy = r0.top + ev.clientY - sy;
     const bx = editor.extensionManager.extensions.find(x => x.name === 'image').options.pageBox(ev.clientY);
-    if (bx) { gx = Math.min(Math.max(gx, bx.left), bx.right - r0.width); gy = Math.min(Math.max(gy, bx.top), bx.bottom - r0.height); }
+    if (bx) { gx = Math.min(Math.max(gx, bx.left), Math.max(bx.left, bx.right - r0.width)); gy = Math.min(Math.max(gy, bx.top), Math.max(bx.top, bx.bottom - r0.height)); }
+    const wr = ws.getBoundingClientRect();
+    if (ev.clientY < wr.top + 40) ws.scrollTop -= 14; else if (ev.clientY > wr.bottom - 40) ws.scrollTop += 14;
     last = { l: gx, t: gy };
     wrap.style.left = l0 + (gx - r0.left) / scale + 'px'; wrap.style.top = t0 + (gy - r0.top) / scale + 'px';
     updateOverlays();
@@ -186,7 +194,7 @@ function toggleTablePin() {
   toast('A táblázat szabadon mozgatható: húzd a keret tetején középen lévő fogóval. A szöveg körbefut rajta.');
 }
 $('#tblHandles').addEventListener('mousedown', e => {
-  const b = e.target.closest('.th-btn'); if (!b || e.button !== 0) return;
+  const b = e.target.closest('.th-btn'); if (!b || b.dataset.ts === 'move' || e.button !== 0) return;
   e.preventDefault(); e.stopPropagation();
   const c = tableContext(editor.state); if (!c) return;
   const { map } = c, i = +b.dataset.i;

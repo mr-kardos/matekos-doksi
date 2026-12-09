@@ -136,7 +136,7 @@ export const HunTyping = Extension.create({
   addKeyboardShortcuts() { return { 'Mod-Shift-Space': () => this.editor.commands.insertContent('\u00a0') }; },
   addInputRules() {
     const before = (state, pos) => { const $p = state.doc.resolve(pos); return $p.parent.textBetween(0, $p.parentOffset, undefined, '\ufffc'); };
-    const inFormula = t => (t.split('$').length - 1) % 2 === 1;
+    const inFormula = t => (t.replace(/\\\$/g, '').split('$').length - 1) % 2 === 1;
     return [
       new InputRule({ find: /"$/, handler: ({ state, range }) => {
         const t = before(state, range.from); if (inFormula(t)) return null;
@@ -160,7 +160,11 @@ export const PageBreak = Node.create({
   parseHTML() { return [{ tag: 'div[data-pagebreak]' }]; },
   renderHTML({ HTMLAttributes }) { return ['div', mergeAttributes(HTMLAttributes, { class: 'pagebreak', 'data-pagebreak': '1' })]; },
   addCommands() {
-    return { setPageBreak: () => ({ chain }) => chain().insertContent([{ type: 'pageBreak' }, { type: 'paragraph' }]).run() };
+    return { setPageBreak: () => ({ state, chain }) => {
+      const $f = state.selection.$from;
+      for (let d = $f.depth; d > 0; d--) if ($f.node(d).type.spec.tableRole) return false;
+      return chain().insertContent([{ type: 'pageBreak' }, { type: 'paragraph' }]).run();
+    } };
   },
   addKeyboardShortcuts() { return { 'Mod-Enter': () => this.editor.commands.setPageBreak() }; }
 });
@@ -263,17 +267,34 @@ export const TabNode = Node.create({
   },
   addOptions() { return { getScale: () => 1 }; },
   addKeyboardShortcuts() {
+    const listDeeperThanTable = state => {
+      const $f = state.selection.$from;
+      let liD = 0, tblD = 0;
+      for (let d = $f.depth; d > 0; d--) {
+        const n = $f.node(d);
+        if (!liD && n.type.name === 'listItem') liD = d;
+        if (!tblD && n.type.spec.tableRole === 'table') tblD = d;
+      }
+      return liD > tblD;
+    };
     return {
       // in a list item, right after the symbol: the item moves one level in; anywhere else: a tab
       Tab: () => {
         const ed = this.editor;
-        if (ed.isActive('table')) { ed.commands.goToNextCell(1); return true; }       // no new rows from Tab
         const { $from, empty } = ed.state.selection;
+        if (listDeeperThanTable(ed.state) && (!empty || $from.parentOffset === 0)) { changeListLevel(ed.view, 1); return true; }
+        if (ed.isActive('table')) { ed.commands.goToNextCell(1); return true; }       // no new rows from Tab
         // in a list: right after the symbol, on a selected formula or with several items selected -> one level in
         if (ed.isActive('listItem') && (!empty || $from.parentOffset === 0)) { changeListLevel(ed.view, 1); return true; }
         return ed.commands.insertContent({ type: 'tab' });
       },
-      'Shift-Tab': () => { const ed = this.editor; if (ed.isActive('table')) { ed.commands.goToNextCell(-1); return true; } if (!ed.isActive('listItem')) return false; changeListLevel(ed.view, -1); return true; },
+      'Shift-Tab': () => {
+        const ed = this.editor;
+        if (listDeeperThanTable(ed.state)) { changeListLevel(ed.view, -1); return true; }
+        if (ed.isActive('table')) { ed.commands.goToNextCell(-1); return true; }
+        if (!ed.isActive('listItem')) return false;
+        changeListLevel(ed.view, -1); return true;
+      },
       Enter: () => {
         const ed = this.editor, { $from, empty } = ed.state.selection;
         if (!empty || !ed.isActive('listItem') || $from.parent.content.size) return false;

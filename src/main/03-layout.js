@@ -9,20 +9,25 @@ function applyLayout(n) {
   dom.style.top = g.mt + 'px';
   dom.style.width = g.colW + 'px';
   dom.style.minHeight = Math.max(0, (n - 1) * g.P + g.H - g.mb - g.mt) + 'px';
-  // the header/footer being edited is kept open (and highlighted) when the pages are drawn again
-  let reopen = null;
+  // the header/footer being edited is kept alive (preserving cursor, focus and undo history) across sheet redraws
+  let reopen = null, liveHfBox = null;
   if (hfOpen) {
+    flushHF();
     const { kind, v } = hfOpen;
-    for (const ed of hfEds) tpl[kind][v][ed._cell] = ed.getJSON();
-    hfRenderCache();
-    reopen = { kind, v, cell: hfEd && hfEd._cell, focus: hfFocusPending || hfEds.some(e => e.isFocused) };
+    reopen = { kind, v, i: hfOpen.i, cell: hfEd && hfEd._cell, focus: hfFocusPending || hfEds.some(e => e.isFocused) };
+    if (hfOpen.box && hfOpen.box.isConnected) liveHfBox = hfOpen.box;
   }
   const before = pagesEl.firstChild;
   renderSheets(pagesEl, n, tpl, $('#docTitle').value);
   if (reopen && (pagesEl.firstChild !== before || !hfOpen.box.isConnected)) {
-    for (const ed of hfEds) ed.destroy();
-    hfEds.length = 0; hfOpen = null; hfEd = null;
-    editHF(reopen.kind, reopen.v, reopen);
+    const target = liveHfBox && pagesEl.querySelector(`.hf[data-hf="${reopen.kind}"][data-i="${reopen.i}"]`);
+    if (target) {
+      target.replaceWith(liveHfBox);
+      hfOpen.box = liveHfBox;
+    } else {
+      discardHF();
+      editHF(reopen.kind, reopen.v, reopen);
+    }
   }
   hfRules();
   const stackW = Math.max(g.sheetX(0), g.sheetX(1)) + g.W;
@@ -39,7 +44,7 @@ function applyLayout(n) {
   statsSoon();
 }
 /* ---- freely placed pictures / tables: their place on the page, and the text kept clear of them ---- */
-let pinRaf = 0, pinPrev = '', pinRounds = 0, pinInputs = '', docVersion = 0, pinLast = [], pinTurns = 0, pinBurstAt = 0, pinSettleT = 0, pinSeen = [];
+let pinRaf = 0, pinPrev = '', pinRounds = 0, pinInputs = '', docVersion = 0, pinLast = [], pinTurns = 0, pinBurstAt = 0, pinSettleT = 0, pinSeen = [], pinSettledFor = '';
 const PIN_ROUNDS = 6;               // rounds per change: the floats and the lines they push aside settle in 2–3, rarely more
 /** The text line at height y (screen coordinates): {pos, top} – the line start in the document. Pinned
  *  elements, tables and the spacers are left out; works also for parts of the document that are not on screen. */
@@ -60,8 +65,10 @@ function lineAtY(y, skipEl, list) {
     const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT, { acceptNode: t => t.parentElement.closest('.lm,.math,.pin-sp,.pg-sp,.imgw') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });   // a picture's captions are not lines of the text
     const lhPx = parseFloat(getComputedStyle(b).lineHeight), pitch = lhPx > 0 ? lhPx * scale : Infinity;
     const rg = document.createRange();
+    let hadText = false;
     while (tw.nextNode()) {
       const t = tw.currentNode; if (!t.data.length) continue;
+      hadText = true;
       // a line "reaches below y" when its line box does (never any overlap with the object): the glyph box of a font can
       // be taller than the line pitch, so the line box is worked out from the glyph box's middle and the line height
       const below = q => (q.top + q.bottom) / 2 + Math.min(q.height, pitch) / 2 > y - 1;
@@ -86,6 +93,7 @@ function lineAtY(y, skipEl, list) {
       }
       try { return { pos: view.posAtDOM(tn, s0), top: top0 }; } catch (e) { return null; }
     }
+    if (hadText) continue;
     try { return { pos: view.posAtDOM(b, 0), top: br.top + pt }; } catch (e) { return null; }
   }
   return null;
@@ -94,11 +102,26 @@ function pinsSoon() { if (!pinRaf) pinRaf = requestAnimationFrame(() => { pinRaf
 function updatePins() {
   const dom = editor.view.dom, g = geometry(tpl), er = dom.getBoundingClientRect();
   // 0. pictures wrapped the older way (anchored in the text) become freely placed where they are
-  const legacy = [...dom.querySelectorAll('.imgw.wl, .imgw.wr, .imgw.over')].filter(el => el._kv && !el.classList.contains('pinned'));
-  if (legacy.length) { for (const el of legacy) el._kv.pinHere(); return; }       // the change brings us back here
-  // pictures fixed to a page (0.8.7 – 0.9.4): from now on they move with the paragraph they are in
-  const fixed = [...dom.querySelectorAll('.imgw.pinned')].filter(el => el._kv && !el.dataset.rel);
-  if (fixed.length) { for (const el of fixed) el._kv.makeRel(); return; }
+  const legacy = [...dom.querySelectorAll('.imgw.wl, .imgw.wr, .imgw.over, .imgw.under')].filter(el => el._kv && !el.classList.contains('pinned'));
+  if (legacy.length) {
+    let converted = false;
+    for (const el of legacy) if (el._kv.pinHere()) converted = true;
+    if (converted) return;       // the change brings us back here (never abort on 0-width loading/broken image)
+  }
+  // pictures fixed to a page (0.8.7 – 0.9.4): migrate to paragraph-relative only when anchored on the same page
+  const srMig = stack.getBoundingClientRect();
+  const fixed = [...dom.querySelectorAll('.imgw.pinned')].filter(el => {
+    if (!el._kv || el.dataset.rel) return false;
+    const host = el.parentElement && el.parentElement.closest('p,h1,h2,h3');
+    if (!host || host.closest('td,th')) return false;
+    const hpg = Math.max(0, Math.min(pageCount - 1, Math.floor((host.getBoundingClientRect().top - srMig.top) / scale / g.P)));
+    return hpg === (+el.dataset.pg || 0);
+  });
+  if (fixed.length) {
+    let converted = false;
+    for (const el of fixed) if (el._kv.makeRel()) converted = true;
+    if (converted) return;
+  }
   const els = [...dom.querySelectorAll('.pinned')];
   // 1. exact place: correct for whatever box the element is measured from
   for (const el of els) {
@@ -110,7 +133,9 @@ function updatePins() {
       if (host) {
         wantT = host.getBoundingClientRect().top + py * scale;
         const sr1 = stack.getBoundingClientRect(), i = Math.max(0, Math.min(pageCount - 1, Math.floor((host.getBoundingClientRect().top - sr1.top) / scale / g.P)));
-        const capT = (+el.dataset.capT || 0) * scale, capB = (+el.dataset.capB || 0) * scale;       // captions above / below a picture
+        const ctEl = el.querySelector('.icap.top:not([hidden])'), cbEl = el.querySelector('.icap.bot:not([hidden])');
+        const capT = ctEl ? ctEl.getBoundingClientRect().height : (+el.dataset.capT || 0) * scale;
+        const capB = cbEl ? cbEl.getBoundingClientRect().height : (+el.dataset.capB || 0) * scale;
         const cTop = sr1.top + g.contentTop(i) * scale + capT, cBot = sr1.top + g.contentBottom(i) * scale - capB, h = el.getBoundingClientRect().height;
         wantT = Math.min(Math.max(wantT, cTop), Math.max(cTop, cBot - h));
       }
@@ -119,16 +144,31 @@ function updatePins() {
     if (Math.abs(r.left - wantL) > 0.5) el.style.left = (parseFloat(el.style.left) || 0) + (wantL - r.left) / scale + 'px';
     if (Math.abs(r.top - wantT) > 0.5) el.style.top = (parseFloat(el.style.top) || 0) + (wantT - r.top) / scale + 'px';
   }
-  // the floats are worked out again only when the text or a pinned element changed (at most twice per change) –
-  // their own effect on the layout must not start a new round
-  const inputs = editor.state.doc.toJSON ? (editor.state.doc.content.size + ':' + els.map(e => [e.dataset.pg, e.dataset.px, e.dataset.py, Math.round(e.getBoundingClientRect().top), Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height), e.dataset.capT || 0, e.dataset.capB || 0].join(',')).join('|') + ':' + docVersion + ':' + pageCount + ':' + Math.round(dom.scrollHeight / 4)) : '';   // also when the layout changed (fonts, formulas drawn later)
-  if (inputs === pinInputs && pinRounds >= PIN_ROUNDS) return;        // a few rounds per change: their own effect on the layout must not start new rounds for ever
-  // the page breaks and the floats shape each other and can keep changing each other: after a few quick turns the
-  // present state stays, and one more round comes when things are quiet (so the final state is always worked out)
+  // the floats are worked out again only when the text or a pinned element changed –
+  // their own effect on the layout must not start an endless loop
+  const elBoxOf = el => {
+    const r = el.getBoundingClientRect();
+    const ct = el.querySelector('.icap.top:not([hidden])'), cb = el.querySelector('.icap.bot:not([hidden])');
+    const t = ct ? Math.min(r.top, ct.getBoundingClientRect().top) : r.top - (+el.dataset.capT || 0) * scale;
+    const b = cb ? Math.max(r.bottom, cb.getBoundingClientRect().bottom) : r.bottom + (+el.dataset.capB || 0) * scale;
+    return { l: r.left, t, r: r.right, b, el };
+  };
+  const elBoxes = els.map(elBoxOf);
+  const stableSig = editor.state.doc.content.size + ':' + docVersion + ':' + pageCount + ':' + elBoxes.map(bx => [bx.el.dataset.pg, bx.el.dataset.px, bx.el.dataset.py, Math.round(bx.r - bx.l), Math.round(bx.b - bx.t)].join(',')).join('|');
+  const inputs = editor.state.doc.toJSON ? (stableSig + ':' + elBoxes.map(bx => Math.round(bx.t) + ',' + Math.round(bx.b)).join('|') + ':' + Math.round(dom.scrollHeight / 4)) : '';
+  if (inputs === pinInputs && pinRounds >= PIN_ROUNDS) return;
+  // break any pagination <-> float oscillation after a few quick turns, allowing at most one final settle per stableSig
   const nowT = performance.now();
   if (nowT - pinBurstAt > 600) pinTurns = 0;
   pinBurstAt = nowT;
-  if (pinTurns >= 4) { clearTimeout(pinSettleT); pinSettleT = setTimeout(() => { pinTurns = 0; pinBurstAt = 0; pinInputs = ''; pinsSoon(); }, 700); return; }
+  if (pinTurns >= 4) {
+    if (pinSettledFor !== stableSig) {
+      pinSettledFor = stableSig;
+      clearTimeout(pinSettleT);
+      pinSettleT = setTimeout(() => { pinTurns = 0; pinBurstAt = 0; pinInputs = ''; pinsSoon(); }, 700);
+    }
+    return;
+  }
   if (inputs !== pinInputs) { pinInputs = inputs; pinRounds = 0; pinLast = []; pinSeen = []; }
   pinRounds++;
   // 2. invisible floats in the text beside them (text on the side with more room) – measured on the text without the
@@ -136,7 +176,7 @@ function updatePins() {
   //    one (their outer outline, one margin); only the lines beside them make room, whatever the paragraph indents.
   const gap = (tpl.imgGap ?? 4) * MM, specs = [];
   const old = [];   // measured with the present floats: each paragraph's float only covers its own lines, so they do not chain
-  const boxes = els.filter(el => !el.classList.contains('over') && !el.classList.contains('under')).map(el => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top - (+el.dataset.capT || 0) * scale, r: r.right, b: r.bottom + (+el.dataset.capB || 0) * scale, el }; }).filter(x => x.r > x.l && x.b > x.t);
+  const boxes = elBoxes.filter(x => !x.el.classList.contains('over') && !x.el.classList.contains('under') && x.r > x.l && x.b > x.t);
   const groups = [];
   for (const bx of boxes.sort((p, q) => p.t - q.t)) {
     const gp = gap * scale, hit = groups.find(G => bx.l < G.r + gp && bx.r > G.l - gp && bx.t < G.b + gp && bx.b > G.t - gp);
@@ -275,7 +315,7 @@ function applyZoom() {
    miniatures): a click on a page goes back to the last zoom with one page in a row, at the place clicked. */
 let spreadOn = false, spreadT = 0, spreadKeep = 'auto', spreadCache = [];
 const spreadBox = document.createElement('div'); spreadBox.id = 'spread'; spreadBox.hidden = true; ws.appendChild(spreadBox);
-const spreadFits = g => pageCount > 1 && 2 * g.W * scale + 24 <= ws.clientWidth - 48;
+const spreadFits = g => pageCount > 1 && scale < 0.99 && 2 * g.W * scale + 24 <= ws.clientWidth - 48;
 function checkSpread() {
   const want = $('#home').hidden && spreadFits(geometry(tpl));
   if (want === spreadOn) { if (want) spreadSoon(); return; }
@@ -323,15 +363,44 @@ spreadBox.addEventListener('click', e => {
     setCurPage(i);
   });
 });
+const safeCssCol = (c, fb = '#111111') => { const s = String(c ?? '').trim(); return /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.,%\s]+\)|[a-z]{3,20})$/i.test(s) ? s : fb; };
+const safeCssAlign = a => /^(left|center|right|justify)$/.test(a || '') ? a : 'left';
+const safeCssFam = f => { const s = String(f ?? '').trim(); return /^[a-z0-9_-]{1,40}$/i.test(s) ? s : ''; };
+/** Return human-readable Hungarian warnings for any header / footer exceeding the page margins. */
+function getHFOverflow() {
+  const g = geometry(tpl), warnings = [], seen = new Set();
+  const vName = { odd: tpl.oddEven ? 'páratlan oldal' : 'minden oldal', even: 'páros oldal', first: 'első oldal' };
+  for (const box of pagesEl.querySelectorAll('.hf')) {
+    const pageEl = box.closest('.page'); if (!pageEl) continue;
+    const pr = pageEl.getBoundingClientRect(), br = box.getBoundingClientRect();
+    if (!pr.height || !br.height) continue;
+    const kind = box.dataset.hf, v = box.dataset.v || 'odd', key = kind + ':' + v;
+    if (seen.has(key)) continue;
+    if (kind === 'header') {
+      const bot = (br.bottom - pr.top) / scale;
+      if (bot > g.mt + 1) {
+        seen.add(key);
+        warnings.push(`Az élőfej (${vName[v] || v}) kb. ${Math.ceil((bot - g.mt) / MM)} mm-rel belóg a szövegterületbe.`);
+      }
+    } else if (kind === 'footer') {
+      const topFromBottom = (pr.bottom - br.top) / scale;
+      if (topFromBottom > g.mb + 1) {
+        seen.add(key);
+        warnings.push(`Az élőláb (${vName[v] || v}) kb. ${Math.ceil((topFromBottom - g.mb) / MM)} mm-rel belóg a szövegterületbe.`);
+      }
+    }
+  }
+  return warnings;
+}
 /** CSS of the paragraph styles of the template (Normál, Főcím, Cím, Alcím). Paragraph-level settings of a
  *  single paragraph (attributes) still win, because they are inline styles. */
 function styleCSS() {
-  const fam = f => f ? `${familyCSS(f)}, var(--doc-font)` : 'var(--doc-font)';
-  const type = s => `font-family:${fam(s.font)};font-size:${+s.size}pt;color:${s.color};font-weight:${s.bold ? 700 : 400};font-style:${s.italic ? 'italic' : 'normal'};text-decoration:${s.underline ? 'underline' : 'none'};letter-spacing:${+s.letter ? s.letter + 'pt' : 'normal'};`;
-  const para = s => `${s.shade ? `--style-shade:${s.shade};` : ''}text-align:${s.align || 'left'};line-height:${+s.line || 1.25};--sb:${+s.spaceBefore || 0}pt;--sa:${+s.spaceAfter || 0}pt;`
+  const fam = f => { const sf = safeCssFam(f); return sf ? `${familyCSS(sf)}, var(--doc-font)` : 'var(--doc-font)'; };
+  const type = s => `font-family:${fam(s.font)};font-size:${+s.size || 12}pt;color:${safeCssCol(s.color)};font-weight:${s.bold ? 700 : 400};font-style:${s.italic ? 'italic' : 'normal'};text-decoration:${s.underline ? 'underline' : 'none'};letter-spacing:${+s.letter ? (+s.letter) + 'pt' : 'normal'};`;
+  const para = s => `${s.shade ? `--style-shade:${safeCssCol(s.shade, 'transparent')};` : ''}text-align:${safeCssAlign(s.align)};line-height:${+s.line || 1.25};--sb:${+s.spaceBefore || 0}pt;--sa:${+s.spaceAfter || 0}pt;`
     + `margin-left:${+s.indentLeft || 0}cm;margin-right:${+s.indentRight || 0}cm;text-indent:${+s.firstLine || 0}cm;`;
   const st = tpl.styles;
-  let css = `.docbody p{${type(st.p)}}\n.docbody > p{${para(st.p)}}\n.docbody li > p{text-align:${st.p.align || 'left'};line-height:${+st.p.line || 1.25};}\n`;
+  let css = `.docbody p{${type(st.p)}}\n.docbody > p{${para(st.p)}}\n.docbody li > p{text-align:${safeCssAlign(st.p.align)};line-height:${+st.p.line || 1.25};}\n`;
   for (const k of ['h1', 'h2', 'h3']) css += `.docbody ${k}{${type(st[k])}${para(st[k])}}\n`;
   css += `.docbody .own-shade{background-color:transparent !important}\n`;   // its own line shading is drawn instead
   // "no space between paragraphs of the same style" – stronger than the spacing set on a paragraph
@@ -383,16 +452,17 @@ function applyTpl(rerenderMath) {
   invalidateListGaps();                      // the list symbols may look different now: their room is measured again
   setFirstPage(tpl.startPage);
   const dom = editor.view.dom, P = tpl.styles.p;
-  dom.style.fontSize = P.size + 'pt';
-  dom.style.color = P.color;
-  dom.style.lineHeight = String(P.line);
+  dom.style.fontSize = (+P.size || 12) + 'pt';
+  dom.style.color = safeCssCol(P.color);
+  dom.style.lineHeight = String(+P.line || 1.25);
   dom.style.setProperty('--after', (+P.spaceAfter || 0) + 'pt');
   dom.style.setProperty('--img-gap', (tpl.imgGap ?? 4) + 'mm');
   const cap = tpl.cap || {};                                           // the look of the picture captions
-  dom.style.setProperty('--cap-size', (+cap.size || 9) + 'pt'); dom.style.setProperty('--cap-color', cap.color || '#59616b');
+  dom.style.setProperty('--cap-size', (+cap.size || 9) + 'pt'); dom.style.setProperty('--cap-color', safeCssCol(cap.color, '#59616b'));
   dom.style.setProperty('--cap-style', cap.italic ? 'italic' : 'normal'); dom.style.setProperty('--cap-weight', cap.bold ? '700' : '400');
   dom.style.setProperty('--cap-deco', cap.underline ? 'underline' : 'none');
-  if (cap.font) dom.style.setProperty('--cap-font', `'MP ${cap.font}', var(--doc-font)`); else dom.style.removeProperty('--cap-font');
+  const capFam = safeCssFam(cap.font);
+  if (capFam) dom.style.setProperty('--cap-font', `'MP ${capFam}', var(--doc-font)`); else dom.style.removeProperty('--cap-font');
   queueMicrotask(syncHyphenation);
   // font set of the template: text font + its matching math font
   const fs = fontSet(tpl.font);

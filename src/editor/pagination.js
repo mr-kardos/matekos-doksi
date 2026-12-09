@@ -9,6 +9,7 @@
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { TableMap } from '@tiptap/pm/tables';
 import { geometry } from '../template.js';
 import { layoutTabs } from '../tabs.js';
 
@@ -81,11 +82,11 @@ export function restartPos(doc, from, tpl) {
   const kids = []; doc.forEach((n, off) => kids.push({ n, off }));
   let i = kids.findIndex(k => k.off + k.n.nodeSize > from);
   if (i < 0) i = kids.length - 1;
-  while (i > 0 && keepsNext(kids[i - 1].n, tpl)) i--;
+  while (i > 0 && (keepsNext(kids[i - 1].n, tpl) || kids[i - 1].n.type.name === 'pageBreak')) i--;
   return i <= 0 ? 0 : kids[i].off;
 }
 
-function measure(view, tpl, scale, startPos = 0) {
+export function measure(view, tpl, scale, startPos = 0) {
   const g = geometry(tpl);
   const er = view.dom.getBoundingClientRect();
   const Y = cy => (cy - er.top) / scale + g.mt;
@@ -152,7 +153,9 @@ function measure(view, tpl, scale, startPos = 0) {
     const target = targetOf(pos, chain);
     const targetTop = topOfPos(target) ?? blockTop;
     const bands = [];
-    let localShift = 0, pushedAt = -1, k = 0, guard = 0;
+    let shiftAtBlock = shift;
+    let localShift = 0, pushedBlock = false, k = 0, guard = 0;
+    const pushedLines = new Set();
     while (k < lines.length && guard++ < 1000) {
       const L = lines[k];
       const t = L.top + shift, b = L.bottom + shift;
@@ -161,29 +164,34 @@ function measure(view, tpl, scale, startPos = 0) {
       // a line taller than a whole page (a big picture) cannot fit anywhere: it starts at the top of a page, so it
       // runs over as little as possible
       const overflow = b > cBot + 0.5 && ((b - t) <= contentH || t > cTop + 1);
-      if ((inHeaderZone || overflow || t >= cBot - 0.5) && pushedAt !== k) {
+      if ((inHeaderZone || overflow || t >= cBot - 0.5) && !pushedLines.has(k)) {
+        const blkAtTop = Math.abs((targetTop + shift) - g.contentTop(pageOf(targetTop + shift))) < 1.5;
         let kb = k;
         if (!inHeaderZone && lines.length > 1) {
-          if (kb === lines.length - 1 && kb >= 2) kb = kb - 1;          // no single widow line at the top
-          if (kb === 1) kb = 0;                                         // no single orphan line at the bottom (also after the widow rule: a 3-line paragraph moves whole)
+          if (kb === lines.length - 1 && kb >= 2 && !pushedLines.has(kb - 1)) kb = kb - 1;          // no single widow line at the top
+          if (kb === 1 && !pushedBlock && !blkAtTop) kb = 0;                                        // no single orphan line at the bottom (unless already at top of page)
         }
+        if (kb === 0 && !inHeaderZone && (pushedBlock || blkAtTop)) kb = k;
         if (kb === 0) {
-          if (inHeaderZone) { const h = cTop - (targetTop + shift); if (h > 0.5) { blockSpacer(target, h); shift += h; } }
-          else pushBlock(target, targetTop, pageOf(targetTop + shift));
+          if (inHeaderZone) { const h = cTop - (targetTop + shift); if (h > 0.5) { blockSpacer(target, h); shift += h; shiftAtBlock += h; } }
+          else { const before = shift; pushBlock(target, targetTop, pageOf(targetTop + shift)); shiftAtBlock += (shift - before); }
+          pushedBlock = true; pushedLines.add(0); k = 0;
+          continue;
         } else {
           const Lk = lines[kb], tk = Lk.top + shift, pk = pageOf(tk);
           const dest = inHeaderZone && kb === k ? g.contentTop(pk) : g.contentTop(pk + 1);
           const h = dest - tk;
           let lpos = null;
-          if (Lk.cx != null) { const hit = view.posAtCoords({ left: Lk.cx + 0.5, top: Lk.cy }); if (hit) lpos = hit.pos; }
+          if (Lk.cx != null) { const hit = view.posAtCoords({ left: Lk.cx + 0.5 * scale, top: Lk.cy }); if (hit) lpos = hit.pos; }
           if (h > 0.5 && lpos != null && lpos > pos && lpos < pos + node.nodeSize - 1) {
             inlineSpacer(lpos, h);
             if (node.attrs.shade) bands.push([Lk.top - blockTop + localShift, h]);
             shift += h; localShift += h;
+            pushedLines.add(kb); k = kb;
+            continue;
           }
+          pushedLines.add(kb); pushedLines.add(k);
         }
-        pushedAt = kb; k = kb;
-        continue;
       }
       k++;
     }
@@ -197,7 +205,7 @@ function measure(view, tpl, scale, startPos = 0) {
     const bottom = Y(br.bottom) + shift;
     maxBottom = Math.max(maxBottom, bottom, lines[lines.length - 1].bottom + shift);
     const keep = keepsNext(node, tpl);
-    last = { pos: target, top: targetTop, shiftAt: shift, page: pageOf(targetTop + shift), keep, atTop: Math.abs(targetTop + shift - g.contentTop(pageOf(targetTop + shift))) < 1 };
+    last = { pos: target, top: targetTop, shiftAt: shiftAtBlock, page: pageOf(targetTop + shiftAtBlock), keep, atTop: Math.abs(targetTop + shiftAtBlock - g.contentTop(pageOf(targetTop + shiftAtBlock))) < 1 };
     keepRun = keep ? [...keepRun, last] : [];
   };
 
@@ -230,29 +238,49 @@ function measure(view, tpl, scale, startPos = 0) {
     const target = targetOf(pos, chain);
     const tTop = topOfPos(target) ?? Y(wrap.getBoundingClientRect().top);
     let cols = 0; node.firstChild && node.firstChild.forEach(c => { cols += c.attrs.colspan || 1; });
-    node.forEach((row, off, i) => {
-      const rpos = pos + 1 + off;
-      const tr = view.nodeDOM(rpos);
-      if (!tr || !tr.getBoundingClientRect) return;
-      const r = tr.getBoundingClientRect();
-      const t = Y(r.top) + shift, b = Y(r.bottom) + shift;
-      const p = pageOf(t), cTop = g.contentTop(p), cBot = g.contentBottom(p);
-      // a row reaching over the bottom of the page that may break: it goes on to the next page inside its cells
-      if (t >= cTop - 0.5 && t < cBot - 0.5 && b > cBot + 0.5 && (splittableRow(row) || (b - t) > contentH)) {
-        splitRow(row, rpos, Y(r.bottom));
-        maxBottom = Math.max(maxBottom, Y(r.bottom) + shift);
-        return;
+    // Group rows linked by rowspan > 1 so a page-break spacer row is never inserted in the middle of a vertical span
+    const map = TableMap.get(node);
+    const rowList = [];
+    node.forEach((row, off, i) => rowList.push({ row, rpos: pos + 1 + off, i }));
+    const rowGroups = [];
+    for (let i = 0; i < rowList.length; i++) {
+      let linked = false;
+      if (i > 0 && map.width > 0 && i < map.height) {
+        for (let c = 0; c < map.width; c++) {
+          if (map.map[i * map.width + c] === map.map[(i - 1) * map.width + c]) { linked = true; break; }
+        }
+      }
+      if (linked && rowGroups.length) rowGroups[rowGroups.length - 1].push(rowList[i]);
+      else rowGroups.push([rowList[i]]);
+    }
+    for (const grp of rowGroups) {
+      const first = grp[0], lastR = grp[grp.length - 1];
+      const tr0 = view.nodeDOM(first.rpos), tr1 = view.nodeDOM(lastR.rpos);
+      if (!tr0 || !tr0.getBoundingClientRect || !tr1 || !tr1.getBoundingClientRect) continue;
+      const r0 = tr0.getBoundingClientRect(), r1 = tr1.getBoundingClientRect();
+      let t = Y(r0.top) + shift, b = Y(r1.bottom) + shift;
+      let p = pageOf(t), cTop = g.contentTop(p), cBot = g.contentBottom(p);
+      // If row 0 lands inside the header zone of page p, align the table to cTop of page p (not page p + 1)
+      if (first.i === 0 && t < cTop - 0.5) {
+        const h = cTop - (tTop + shift);
+        if (h > 0.5) { blockSpacer(target, h); shift += h; t = Y(r0.top) + shift; b = Y(r1.bottom) + shift; p = pageOf(t); cTop = g.contentTop(p); cBot = g.contentBottom(p); }
+      }
+      // a single row reaching over the bottom of the page that may break: it goes on to the next page inside its cells
+      if (grp.length === 1 && t >= cTop - 0.5 && t < cBot - 0.5 && b > cBot + 0.5 && (splittableRow(first.row) || (b - t) > contentH)) {
+        splitRow(first.row, first.rpos, Y(r1.bottom));
+        maxBottom = Math.max(maxBottom, Y(r1.bottom) + shift);
+        continue;
       }
       if (t < cTop - 0.5 || (b > cBot + 0.5 && (b - t) <= contentH) || t >= cBot - 0.5) {
-        if (i === 0) { pushBlock(target, tTop, pageOf(tTop + shift)); }
+        if (first.i === 0) { pushBlock(target, tTop, pageOf(tTop + shift)); }
         else {
           const dest = t < cTop - 0.5 ? cTop : g.contentTop(p + 1);
           const h = dest - t;
-          if (h > 0.5) { rowSpacer(rpos, Math.max(1, cols), h); shift += h; }
+          if (h > 0.5) { rowSpacer(first.rpos, Math.max(1, cols), h); shift += h; }
         }
       }
-      maxBottom = Math.max(maxBottom, Y(r.bottom) + shift);
-    });
+      maxBottom = Math.max(maxBottom, Y(r1.bottom) + shift);
+    }
     const wr = wrap.getBoundingClientRect();
     maxBottom = Math.max(maxBottom, Y(wr.bottom) + shift);
     last = { pos: target, top: tTop, shiftAt: shift, page: pageOf(tTop + shift), keep: false, atTop: true };
@@ -278,7 +306,15 @@ function measure(view, tpl, scale, startPos = 0) {
     node.forEach((child, off) => visit(child, pos + 1 + off, next));
   };
   // a partial layout: the blocks before startPos keep their spacers (their DOM already stands where it belongs), so
-  // the measuring starts at startPos with the positions as they are now
+  // seed maxBottom from them (if everything from startPos onward is a pinned table, pageCount must not collapse to 1)
+  if (startPos > 0) {
+    view.state.doc.forEach((child, off) => {
+      if (off < startPos && !(child.type.name === 'table' && child.attrs.pin)) {
+        const d = view.nodeDOM(off);
+        if (d && d.getBoundingClientRect) maxBottom = Math.max(maxBottom, Y(d.getBoundingClientRect().bottom));
+      }
+    });
+  }
   view.state.doc.forEach((child, off) => { if (off >= startPos) visit(child, off, []); });
 
   const pages = Math.max(1, pageOf(maxBottom - 1) + 1);

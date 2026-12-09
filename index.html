@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Matekos Doksi</title>
+<link rel="icon" href="data:,">
 <script>/* light / dark mode before anything is drawn (dark by default) */ try { document.documentElement.dataset.theme = localStorage.getItem("matekosdoksi.theme") === "light" ? "light" : "dark"; } catch (e) { document.documentElement.dataset.theme = "dark"; }</script>
 </head>
 <body>
@@ -72,6 +73,7 @@
     <div class="grp">
       <button class="tb" data-pop="popFind" data-icon="search" title="Keresés és csere (Ctrl/⌘+F) – a szövegben, a képletekben, az élőfejben és az élőlábban"></button>
       <button class="tb" data-cmd="spell" data-state="spell" data-icon="spell" title="Helyesírás-ellenőrzés (magyar) be / ki"></button>
+      <button class="tb mini" data-pop="popSpellTools" data-icon="chev" title="Helyesírás: hibák közötti lépkedés és saját szótár"></button>
       <button class="tb" data-cmd="marks" data-state="marks" data-icon="eye" title="Lektor mód: rejtett formázás, behúzások (függő behúzás is), térközök és a sablontól való eltérések mutatása"></button>
       <button class="tb mini" data-pop="popMarks" data-icon="chev" title="Lektor mód: mit mutasson"></button>
     </div>
@@ -258,6 +260,7 @@
 </div>
 <div class="pop" id="popFile" hidden>
   <button class="pitem mitem" id="fNew"><span class="cico" data-icon="fileNew"></span><span class="clbl">Új dokumentum</span></button>
+  <button class="pitem mitem" id="fNewWin"><span class="cico" data-icon="fileNew"></span><span class="clbl">Új ablak</span></button>
   <button class="pitem mitem" id="fOpen"><span class="cico" data-icon="folderOpen"></span><span class="clbl">Megnyitás…</span><span class="phint">Ctrl/⌘+O</span></button>
   <button class="pitem mitem" id="fImport"><span class="cico" data-icon="fileImport"></span><span class="clbl">Word-dokumentum importálása (.docx)…</span></button>
   <button class="pitem mitem" id="fImportMd"><span class="cico" data-icon="fileImport"></span><span class="clbl">Markdown importálása (.md)…</span></button>
@@ -285,7 +288,13 @@
   <div class="psep"></div>
   <div class="ptitle">Egyéb betűtípusok<span class="phint">a képletek a sablon képletbetűjével készülnek</span></div><div id="fontOther"></div>
 </div>
-<div class="pop" id="popSpell" hidden><div class="ptitle">Helyesírás: <span id="spellWord"></span></div><div id="spellList"></div><div class="psep"></div><button class="pitem" id="spellAdd">Hozzáadás a szótárhoz</button><button class="pitem" id="spellIgnore">Kihagyás ebben a dokumentumban</button></div>
+<div class="pop" id="popSpell" hidden><div class="ptitle">Helyesírás: <span id="spellWord"></span></div><div id="spellList"></div><div class="psep"></div><button class="pitem" id="spellAdd">Hozzáadás a szótárhoz</button><button class="pitem" id="spellIgnore">Kihagyás ebben a dokumentumban</button><div class="psep"></div><button class="pitem" id="spellDictCtx">Saját szótár…</button></div>
+<div class="pop" id="popSpellTools" hidden>
+  <div class="ptitle">Helyesírás <span class="phint" id="spellErrCount" style="display:inline;margin-left:6px"></span></div>
+  <div class="frow fbtns" style="margin-top:4px"><button class="btn" id="spellPrev" title="Előző helyesírási hiba">▲ Előző</button><button class="btn" id="spellNext" title="Következő helyesírási hiba">▼ Következő</button></div>
+  <div class="psep"></div>
+  <button class="pitem" id="spellDictOpen">Saját szótár…</button>
+</div>
 <div class="pop" id="popStats" hidden><div class="ptitle">Statisztika</div><div id="statsBody"></div></div>
 <div class="pop ctxmenu" id="ctxMenu" role="menu" aria-label="Helyi menü" hidden></div>
 <div class="pop" id="popFind" hidden>
@@ -293,7 +302,8 @@
   <div class="frow"><input id="findIn" type="text" aria-label="Keresett szöveg" placeholder="Keresett szöveg" spellcheck="false"></div>
   <div class="frow"><input id="replIn" type="text" aria-label="Csere erre" placeholder="Csere erre" spellcheck="false"></div>
   <label class="chk"><input type="checkbox" id="findCase"> Kis- és nagybetű számít</label>
-  <div class="frow fbtns"><button class="btn" id="findNext">Következő</button><button class="btn" id="findRepl">Csere</button><button class="btn primary" id="findAll">Mindet</button></div>
+  <label class="chk" style="margin-top:4px"><input type="checkbox" id="frMath"> Csere a képletek TeX-kódjában is</label>
+  <div class="frow fbtns"><button class="btn" id="findPrev" title="Előző találat (Shift+Enter)">▲</button><button class="btn" id="findNext" title="Következő találat (Enter)">Következő</button><button class="btn" id="findRepl">Csere</button><button class="btn primary" id="findAll">Mindet</button></div>
   <div class="phint" id="findInfo"></div>
 </div>
 <div class="pop" id="popSize" hidden><div class="ptitle">Betűméret (pt)</div><div class="sizegrid" id="sizeGrid"></div></div>
@@ -400,6 +410,7 @@
     <div class="home-btns">
       <button class="hbtn primary" id="homeNew"><span class="hico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span>Új dokumentum</button>
       <button class="hbtn" id="homeOpen"><span class="hico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10h18"/></svg></span>Meglévő megnyitása</button>
+      <button class="hbtn" id="homeDocx"><span class="hico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="M9 15l3 3 3-3M12 12v6"/></svg></span>Word (.docx) importálása</button>
     </div>
     <div class="home-list" id="homeResumeBox" hidden><h2>Folytatás</h2><div class="hrow"><button class="hitem" id="homeResume"><b></b><span></span></button></div></div>
     <div class="home-list" id="homeDrafts" hidden></div>
@@ -407,6 +418,7 @@
   </div>
 </div>
 <div class="cfm helpbox" id="helpBox" hidden role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="cfm-card help-card"><div class="help-head"><h2 id="helpTitle">Súgó és billentyűparancsok</h2><button class="md-x" id="helpClose" aria-label="Bezárás">×</button></div><div class="help-body" id="helpBody"></div></div></div>
+<div class="cfm" id="dictBox" hidden role="dialog" aria-modal="true" aria-labelledby="dictTitle"><div class="cfm-card dict-card"><div class="help-head"><h2 id="dictTitle">Saját szótár</h2><button class="md-x" id="dictClose" aria-label="Bezárás">×</button></div><div class="dictadd"><input type="text" id="dictIn" placeholder="Új szó hozzáadása…" aria-label="Új szó" spellcheck="false"><button class="btn primary" id="dictAdd">Hozzáadás</button></div><div class="dictlist" id="dictList"></div><div class="cfm-btns" style="margin-top:10px"><button class="btn" id="dictDone">Bezárás</button></div></div></div>
 <div class="cfm" id="cfm" hidden role="alertdialog" aria-modal="true" aria-labelledby="cfmMsg">
   <div class="cfm-card"><p id="cfmMsg"></p><div class="cfm-btns"><button class="btn" id="cfmNo">Mégse</button><button class="btn danger" id="cfmYes">Igen</button></div></div>
 </div>

@@ -68,6 +68,11 @@ const editor = new Editor({
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {             // undo / redo: text and template in one history
         const k = e.key.toLowerCase();
         if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) unifiedRedo(); else unifiedUndo(); return true; }
+        if (!e.shiftKey && (k === 'b' || k === 'i' || k === 'u')) {
+          e.preventDefault();
+          COMMANDS[k === 'b' ? 'bold' : k === 'i' ? 'italic' : 'underline']();
+          return true;
+        }
       }
       // Enter / Backspace right after the free pictures anchored at the start of a paragraph: they stay with the text
       // (the cursor goes before them first), so a new empty line above never takes them away
@@ -133,16 +138,28 @@ const editor = new Editor({
         const hit = { pos: hit0 };
         e.preventDefault();
         const anchor = hit.pos;
-        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor)));
+        try { view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(anchor)))); } catch (err) { return false; }
         if (!view.hasFocus()) view.dom.focus({ preventScroll: true });
-        const cellOf = pos => { const $p = view.state.doc.resolve(pos); for (let d = $p.depth; d > 0; d--) { const r = $p.node(d).type.spec.tableRole; if (r === 'cell' || r === 'header_cell') return $p.before(d); } return null; };
+        const cellOf = pos => {
+          const $p = view.state.doc.resolve(pos);
+          let cell = null, tbl = null;
+          for (let d = $p.depth; d > 0; d--) {
+            const r = $p.node(d).type.spec.tableRole;
+            if (cell == null && (r === 'cell' || r === 'header_cell')) cell = $p.before(d);
+            if (r === 'table') { tbl = $p.before(d); break; }
+          }
+          return cell != null ? { cell, tbl } : null;
+        };
         const aCell = cellOf(anchor);
         const mv = ev => {
+          const wr = ws.getBoundingClientRect();
+          if (ev.clientY < wr.top + 40) ws.scrollTop -= 14;
+          else if (ev.clientY > wr.bottom - 40) ws.scrollTop += 14;
           const hp = posAt(ev.clientX, ev.clientY); if (hp == null) return;
           const h = { pos: hp };
           const hCell = cellOf(h.pos);
           try {
-            if (aCell != null && hCell != null && hCell !== aCell) view.dispatch(view.state.tr.setSelection(CellSelection.create(view.state.doc, aCell, hCell)));
+            if (aCell && hCell && aCell.tbl === hCell.tbl && hCell.cell !== aCell.cell) view.dispatch(view.state.tr.setSelection(CellSelection.create(view.state.doc, aCell.cell, hCell.cell)));
             else view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, h.pos)));
           } catch (err) { /* outside text */ }
         };
@@ -173,7 +190,7 @@ const editor = new Editor({
       const files = Array.from((event.clipboardData && event.clipboardData.files) || []).filter(f => f.type.startsWith('image/'));
       if (!files.length) return false;
       event.preventDefault();
-      files.forEach(async f => insertImageFile(f));
+      (async () => { for (const f of files) { try { await insertImageFile(f); } catch (err) { toast('A kép beillesztése nem sikerült.'); } } })();
       return true;
     },
     handleDrop(view, event, slice, moved) {
@@ -182,15 +199,23 @@ const editor = new Editor({
       if (!files.length) return false;
       event.preventDefault();
       const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
-      files.forEach(async f => insertImageFile(f, hit ? hit.pos : null));
+      (async () => {
+        let p = hit ? hit.pos : null;
+        for (const f of files) {
+          try {
+            await insertImageFile(f, p);
+            if (p != null) p = editor.state.selection.to;
+          } catch (err) { toast('A kép beszúrása nem sikerült.'); }
+        }
+      })();
       return true;
     }
   },
-  onUpdate: () => { markDirty(); saveSoon(); },
+  onUpdate: ({ transaction }) => { if (transaction && transaction.getMeta('kvInternal')) return; markDirty(); saveSoon(); },
   onSelectionUpdate: () => { if (editor.view.hasFocus()) tblCtx = null; updateToolbar(); },
   onFocus: () => { if (hfEd) { hfEd = null; updateToolbar(); } updateOverlays(); },
   onBlur: () => updateOverlays(),
-  onTransaction: ({ transaction }) => { if (transaction.docChanged && tpl && tpl.hyphenate) hyphenSoon(300); if (transaction.docChanged && transaction.getMeta('addToHistory') !== false && !transaction.getMeta('history$')) tplRedo = []; if (keptSel && transaction.selectionSet && editor.view.hasFocus()) { keptSel = null; drawComments(); } if (transaction.docChanged) { docVersion++; statsSoon(); if (panelView() === 'cmt') renderComments(); else drawComments(); } updateToolbar(); updateOverlays(); marksSoon(); }
+  onTransaction: ({ transaction }) => { if (transaction.docChanged && tpl && tpl.hyphenate) hyphenSoon(300); if (transaction.docChanged && transaction.getMeta('addToHistory') !== false && !transaction.getMeta('history$')) tplRedo = []; if (transaction.docChanged && !editor.view.hasFocus()) tblCtx = null; if (keptSel && ((transaction.selectionSet && editor.view.hasFocus()) || transaction.docChanged)) { keptSel = null; drawComments(); } if (transaction.docChanged) { docVersion++; statsSoon(); if (panelView() === 'cmt') renderComments(); else drawComments(); } updateToolbar(); updateOverlays(); marksSoon(); }
 });
 const relayout = (d = 60) => editor.storage.pagination.relayout(d);
 
