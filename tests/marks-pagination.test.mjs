@@ -18,6 +18,7 @@ const { sheetHTML } = await server.ssrLoadModule('/src/pages.js');
 const { drawShadeBands } = await server.ssrLoadModule('/src/shading.js');
 const { DEFAULT_TPL, normalizeTpl, geometry, MM } = await server.ssrLoadModule('/src/template.js');
 const { restartPos, measure } = await server.ssrLoadModule('/src/editor/pagination.js');
+const { computeWrapShift } = await server.ssrLoadModule('/src/editor/pictures.js');
 const X = await server.ssrLoadModule('/src/editor/extensions.js');
 const { Editor } = await server.ssrLoadModule('@tiptap/core');
 const { default: StarterKit } = await server.ssrLoadModule('@tiptap/starter-kit');
@@ -263,4 +264,104 @@ test('pagination measure: no infinite loop on tall 2-line paragraph, table row 0
     assert.equal(res.pages, 2, 'editing trailing pinned table does not collapse pageCount to 1');
     ed.destroy();
   }
+});
+
+test('pagination bottom-line boundary is consistent across zoom scales, descender overhang, and zero-width rects', () => {
+  const tpl = normalizeTpl(DEFAULT_TPL);
+  const g = geometry(tpl);
+  const contentH = g.H - g.mt - g.mb;
+  const LH = 20;
+
+  // Helper: place a 3-line paragraph whose 3rd line ends at `endOffsetFromBottom` (<=0 fits, >1 overflows)
+  const runCase = (scale, endOffsetFromBottom, glyphH = 16, includeZeroWidth = false) => {
+    const ed = new Editor({
+      element: document.getElementById('host'),
+      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Elso sor masodik sor harmadik sor' }] }] },
+      extensions: [StarterKit.configure({ trailingNode: false }), X.ParaFormat]
+    });
+    const view = ed.view;
+    const line3Bot = contentH + endOffsetFromBottom;
+    const pTop = line3Bot - 3 * LH;
+    view.dom.getBoundingClientRect = () => rect(0, 0, g.colW * scale, g.P * scale);
+    const pDom = view.nodeDOM(0);
+    pDom.getBoundingClientRect = () => rect(0, pTop * scale, g.colW * scale, 3 * LH * scale);
+    pDom.style.fontSize = '16px';
+    pDom.style.lineHeight = LH + 'px';
+    const pad = (LH - glyphH) / 2;
+    const origGetClientRects = Range.prototype.getClientRects;
+    const rects = [
+      rect(0, (pTop + pad) * scale, 200 * scale, glyphH * scale),
+      rect(0, (pTop + LH + pad) * scale, 200 * scale, glyphH * scale),
+      rect(0, (pTop + 2 * LH + pad) * scale, 200 * scale, glyphH * scale)
+    ];
+    if (includeZeroWidth) rects.push(rect(200 * scale, (pTop + 3 * LH) * scale, 0, glyphH * scale));
+    Range.prototype.getClientRects = () => rects;
+    view.posAtCoords = () => ({ pos: 12 });
+    const res = measure(view, tpl, scale, 0);
+    Range.prototype.getClientRects = origGetClientRects;
+    ed.destroy();
+    return res;
+  };
+
+  // 1. A line ending right at contentBottom (0px over) MUST stay on page 1 at EVERY zoom level
+  for (const sc of [0.5, 0.75, 0.85, 1, 1.25, 1.5]) {
+    const res = runCase(sc, 0, 16);
+    assert.equal(res.pages, 1, `fits on page 1 at scale=${sc}`);
+  }
+  // 2. A line overflowing by 3px MUST consistently move to page 2 at EVERY zoom level
+  for (const sc of [0.5, 0.75, 1, 1.25, 1.5]) {
+    const res = runCase(sc, 3, 16);
+    assert.equal(res.pages, 2, `overflows to page 2 at scale=${sc}`);
+  }
+  // 3. Minor font ascender/descender overhang (glyphH = 22px > LH = 20px) must not push a fitting bottom line to page 2
+  assert.equal(runCase(0.8, 0, 22).pages, 1, 'descender overhang does not spuriously push fitting bottom line');
+  // 4. Zero-width trailing space rects must not create a phantom 4th line overflowing to page 2
+  assert.equal(runCase(1, 0, 16, true).pages, 1, 'zero-width rect ignored');
+});
+
+test('computeWrapShift preserves relative left, first-line, hanging, list, and right indents without overlapping image', () => {
+  // Left-pinned image ending at imgBound = 200
+  const imgBoundL = 200;
+  // Normal (cbL=0), left-indented (cbL=40), first-line indented (cbL=0, ti=+20), hanging-indented (cbL=40, ti=-20)
+  const mixed = [
+    { cbL: 0, cbR: 600, ti: 0, firstLine: true, markLeft: 0 },
+    { cbL: 40, cbR: 600, ti: 0, firstLine: true, markLeft: 0 },
+    { cbL: 0, cbR: 600, ti: 20, firstLine: true, markLeft: 0 },
+    { cbL: 40, cbR: 600, ti: -20, firstLine: true, markLeft: 0 }
+  ];
+  const sMixed = computeWrapShift(mixed, imgBoundL, false);
+  assert.equal(sMixed, 200);
+  // Check resulting visual positions: none < 200, and relative offsets are exact
+  assert.equal(mixed[0].cbL + sMixed, 200);
+  assert.equal(mixed[1].cbL + sMixed, 240);
+  assert.equal(mixed[2].cbL + sMixed + mixed[2].ti, 220);
+  assert.equal(mixed[3].cbL + sMixed + mixed[3].ti, 220); // hanging line 1
+  assert.equal(mixed[3].cbL + sMixed, 240);                // hanging lines 2+
+
+  // Hanging-indented paragraph alone beside left image (cbL=40, ti=-20 -> line 1 at 20)
+  const hangOnly = [{ cbL: 40, cbR: 600, ti: -20, firstLine: true, markLeft: 0 }];
+  const sHang = computeWrapShift(hangOnly, imgBoundL, false);
+  assert.equal(sHang, 180);
+  assert.equal(hangOnly[0].cbL + sHang + hangOnly[0].ti, 200, 'hanging first line clears image edge exactly');
+  assert.equal(hangOnly[0].cbL + sHang, 220, 'hanging continuation lines keep 20px indent');
+
+  // Nested list items with data-hang: level 1 (cbL=50, markLeft=50 -> marker at 0) and level 2 (cbL=80, markLeft=30 -> marker at 50)
+  const listItems = [
+    { cbL: 50, cbR: 600, ti: 0, firstLine: true, markLeft: 50 },
+    { cbL: 80, cbR: 600, ti: 0, firstLine: true, markLeft: 30 }
+  ];
+  const sList = computeWrapShift(listItems, imgBoundL, false);
+  assert.equal(sList, 200);
+  assert.equal(listItems[0].cbL + sList - listItems[0].markLeft, 200, 'level 1 marker starts at image edge');
+  assert.equal(listItems[1].cbL + sList - listItems[1].markLeft, 250, 'level 2 marker aligns with level 1 text');
+
+  // Right-pinned image starting at imgBoundR = 400: normal (cbR=600) + right-indented (cbR=560)
+  const rightBlocks = [
+    { cbL: 0, cbR: 600, ti: 0, firstLine: true, markLeft: 0 },
+    { cbL: 0, cbR: 560, ti: 0, firstLine: true, markLeft: 0 }
+  ];
+  const sRight = computeWrapShift(rightBlocks, 400, true);
+  assert.equal(sRight, 200);
+  assert.equal(rightBlocks[0].cbR - sRight, 400, 'normal right edge meets image edge');
+  assert.equal(rightBlocks[1].cbR - sRight, 360, 'right-indented paragraph preserves 40px relative right indent');
 });

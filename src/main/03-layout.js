@@ -198,10 +198,8 @@ function updatePins() {
     // the paragraphs with lines beside the object: each gets its own invisible float, only over its own lines
     const blocks = TB.filter(({ br: r0 }) => r0.height > 0 && r0.top < G.b && r0.bottom > G.t).map(x => x.b);
     if (!blocks.length) { keepOld(); continue; }
-    // indents beside the object: the outermost paragraph starts right at the object's margin, the others keep only
-    // the difference of their indents (first-line and hanging indents do not count there)
-    const edgeL = b0 => rectOf.get(b0).left, edgeR = b0 => rectOf.get(b0).right;
-    const outerL = Math.min(...blocks.map(edgeL)), outerR = Math.max(...blocks.map(edgeR));
+    // Preserve every wrapped paragraph's relative indentation (left, right, first-line, hanging, and list markers)
+    // by computing one rigid shift so the outermost visual edge clears the object without overlapping under it.
     const mine = [];
     // room a paragraph's list symbols need left of its text (a same-line inner list carries the outer symbols too)
     const liRoom = blk => {
@@ -210,44 +208,48 @@ function updatePins() {
       const ups = [...blk.querySelectorAll(':scope > .lm')].map(m => (+m.style.getPropertyValue('--up') || 0) + 1);
       return pad * Math.max(1, ...ups);
     };
-    let shift = 0;
-    if (!textLeft) for (const blk of blocks) {
-      const br0 = rectOf.get(blk), f0 = lineAtY(Math.max(G.t, br0.top) + 1, null, TB);
-      if (f0 && Math.abs(f0.top - (br0.top + (parseFloat(getComputedStyle(blk).paddingTop) || 0) * scale)) < 3) shift = Math.max(shift, liRoom(blk) - (edgeL(blk) - outerL));
-    }
-    blocks.forEach((blk, bi) => {
+    const blockInfos = [];
+    for (const blk of blocks) {
       const br = rectOf.get(blk), bcs = getComputedStyle(blk);
       const found = lineAtY(Math.max(G.t, br.top) + 1, null, TB);
-      if (!found) return;
+      if (!found || found.top >= G.b) continue;
       let pos = found.pos; const lineTop = found.top;
-      try { const d = editor.view.domAtPos(pos), host = (d.node.nodeType === 1 ? d.node : d.node.parentElement).closest('p,h1,h2,h3'); if (host !== blk) pos = editor.view.posAtDOM(blk, 0); } catch (e) { return; }
-      if (lineTop >= G.b) return;
+      try { const d = editor.view.domAtPos(pos), host = (d.node.nodeType === 1 ? d.node : d.node.parentElement).closest('p,h1,h2,h3'); if (host !== blk) pos = editor.view.posAtDOM(blk, 0); } catch (e) { continue; }
       const padL = parseFloat(bcs.paddingLeft) || 0, padR = parseFloat(bcs.paddingRight) || 0;
       const cbL = br.left + padL * scale, cbR = br.right - padR * scale;
-      // the first line beside the object: no first-line / hanging indent there; a list symbol on such a line keeps its room
+      const ti = (parseFloat(bcs.textIndent) || 0) * scale;
       const firstLine = Math.abs(lineTop - (br.top + (parseFloat(bcs.paddingTop) || 0) * scale)) < 3;
+      const li = blk.closest('li'), symbolHere = !!li && firstLine && li.firstElementChild === blk;
+      const markLeft = symbolHere ? liRoom(blk) + (blk.hasAttribute('data-hang') ? padL * scale : 0) : 0;
+      blockInfos.push({ blk, br, pos, lineTop, cbL, cbR, ti, firstLine, markLeft });
+    }
+    const imgBound = textLeft ? G.l - gap * scale : G.r + gap * scale;
+    const rigidShift = setPinSpacers.computeWrapShift(blockInfos, imgBound, textLeft);
+    blockInfos.forEach((info, bi) => {
+      const { br, lineTop, cbL, cbR, ti, firstLine, markLeft } = info;
+      let pos = info.pos;
       // a float placed right before a line's first character goes onto the line before it (that is where the browser
       // still is when it meets it), pushing that line aside instead: inside a paragraph it goes after the first character
       if (!firstLine) { const $p = editor.state.doc.resolve(pos), nx = $p.nodeAfter; if (nx && $p.parent.isTextblock && pos + 1 < $p.end()) pos += 1; }
-      const li = blk.closest('li'), symbolHere = !!li && firstLine && li.firstElementChild === blk;
-      // a list symbol on a line beside the object keeps its room – the same shift for every paragraph there, so list
-      // levels keep their alignment to each other
-      void symbolHere; const markRoom = shift;
-      const flat = firstLine && ((parseFloat(bcs.textIndent) || 0) < 0 || blk.hasAttribute('data-hang'));   // a hanging indent is dropped there (a first-line indent stays)
-      const wPx = textLeft
-        ? cbR - (G.l - gap * scale) - (outerR - edgeR(blk))
-        : (G.r + gap * scale) + (edgeL(blk) - outerL) + markRoom - (flat ? br.left : cbL);
+      let wPx = rigidShift;
       if (wPx <= 1) return;
-      const last = bi === blocks.length - 1;
+      // Ensure we never collapse a deeply indented paragraph to zero width while still guaranteeing zero image overlap
+      const minClear = textLeft
+        ? Math.max(0, cbR - imgBound)
+        : Math.max(0, imgBound - Math.min(cbL, firstLine && ti < 0 ? cbL + ti : cbL, markLeft > 0 ? cbL - markLeft : cbL));
+      const maxFit = Math.max(0, (cbR - cbL) - 24 * scale);
+      if (wPx > maxFit && maxFit >= minClear) wPx = Math.max(minClear, maxFit);
+      if (wPx <= 1) return;
+      const last = bi === blockInfos.length - 1;
       // a float ends a little before the next paragraph starts: two floats must never touch (they would stand side by side)
-      const nextTop = last ? Infinity : rectOf.get(blocks[bi + 1]).top;
+      const nextTop = last ? Infinity : blockInfos[bi + 1].br.top;
       let top = Math.max(G.t, lineTop); const bottom = last ? G.b : Math.min(G.b, br.bottom, nextTop) - 2;
       if (bottom - top < 2) top = Math.max(lineTop, bottom - 2);       // a line that only just reaches the object still makes room (never any overlap)
       const dy = Math.floor(Math.max(0, (top - lineTop) / scale)), h = Math.ceil((bottom - top) / scale);
       if (h <= 0) return;
       const pgOf = Math.floor((lineTop - sr0.top) / scale / g.P);
       const atPageTop = (lineTop - (sr0.top + g.contentTop(pgOf) * scale)) / scale < 24;
-      mine.push({ pos, side, after: atPageTop, flat: flat ? editor.view.posAtDOM(blk, 0) - 1 : null, w: Math.round(wPx / scale), h, dy, key: `pin${side}${atPageTop ? 'a' : 'b'}${Math.round(wPx / scale)}x${Math.round(h)}+${Math.round(dy)}` });   // the key has no position: a float that only moved along with the text keeps its element
+      mine.push({ pos, side, after: atPageTop, w: Math.round(wPx / scale), h, dy, key: `pin${side}${atPageTop ? 'a' : 'b'}${Math.round(wPx / scale)}x${Math.round(h)}+${Math.round(dy)}` });   // the key has no position: a float that only moved along with the text keeps its element
     });
     if (!mine.length) { keepOld(); continue; }
     specs.push(...mine); pinLast[ei] = mine; 
@@ -303,7 +305,7 @@ function applyZoom() {
   stack.style.transform = `scale(${scale})`;
   outer.style.width = stackW * scale + 'px';
   outer.style.height = (parseFloat(stack.style.height) || g.H) * scale + 'px';
-  for (const el of [$('#imgFrame'), $('#tblHandles')]) el.style.setProperty('--inv', 1 / scale);
+  for (const el of [$('#imgFrame'), $('#tblHandles'), $('#picAnchors')]) if (el) el.style.setProperty('--inv', 1 / scale);
   updateOverlays();
   if (!spreadFits(g)) spreadKeep = zoomMode;          // the last zoom with one page in a row (a click on a page goes back to it)
   checkSpread();

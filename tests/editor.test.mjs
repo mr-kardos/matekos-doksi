@@ -187,3 +187,30 @@ test('ListJoin respects gap/bulletSize and merges default decimal numStyle', () 
   ed.view.dispatch(ed.state.tr.insertText('a', 4));
   assert.equal(ed.getJSON().content.length, 1, 'null and default decimal ordered lists merge');
 });
+
+test('pinned/wrapped picture gets .pic-in-sel when spanned by a text selection and clears when deselected', () => {
+  const PIC = 'data:image/png;base64,iVBORw0KGgo=';
+  ed.commands.setContent({
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'image', attrs: { src: PIC, width: 120, wrap: 'wl', pin: true, rel: true, pg: 0, px: 0, py: 0 } },
+          { type: 'text', text: 'Körbefuttatott bekezdés' }
+        ]
+      },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Második bekezdés' }] }
+    ]
+  });
+  const imgWrap = () => document.getElementById('host').querySelector('.imgw');
+  // Collapsed cursor inside the paragraph: not in range selection
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, 3)));
+  assert.equal(imgWrap().classList.contains('pic-in-sel'), false, 'collapsed cursor does not mark picture as range-selected');
+  // Selecting across the whole anchor paragraph (includes image at pos 1)
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, 1, 10)));
+  assert.equal(imgWrap().classList.contains('pic-in-sel'), true, 'range selection spanning picture adds .pic-in-sel');
+  // Selecting only text after the image (pos 2..10) does not include the image at pos 1
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, 2, 10)));
+  assert.equal(imgWrap().classList.contains('pic-in-sel'), false, 'range selection excluding image clears .pic-in-sel');
+});
