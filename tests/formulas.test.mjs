@@ -11,7 +11,7 @@ for (const k of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'Mutati
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
 after(() => server.close());
-const { hunTexError, autoFences, primesTeX, boldCells, hun, nextRowTeX, topLevelEq } = await server.ssrLoadModule('/src/math.js');
+const { hunTexError, autoFences, adjustTallSvgs, primesTeX, boldCells, hun, nextRowTeX, topLevelEq } = await server.ssrLoadModule('/src/math.js');
 const { cleanPastedHTML, joinPastedTeX, mathmlToTeX, wordEquationToTeX } = await server.ssrLoadModule('/src/paste.js');
 const X = await server.ssrLoadModule('/src/editor/extensions.js');
 const { restartPos } = await server.ssrLoadModule('/src/editor/pagination.js');
@@ -134,4 +134,70 @@ test('envToTeX strips starred \\tag* and pasted "$5 és $10" stays plain text', 
   const nodes = ed.getJSON().content[0].content;
   assert.equal(nodes.some(n => n.type === 'math'), false, 'currency $5 és $10 must not become math');
   ed.destroy();
+});
+
+test('adjustTallSvgs compensates vertical-align for tall wrapping inline SVGs (Bug #3)', () => {
+  const mk = (h, va) => {
+    const box = document.createElement('mjx-container');
+    const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    sv.setAttribute('height', h);
+    if (va != null) sv.style.verticalAlign = va;
+    box.appendChild(sv);
+    return { box, sv };
+  };
+  const a = mk('3.5ex', '-1.452ex');
+  adjustTallSvgs(a.box, true, false);
+  assert.equal(a.sv.getAttribute('data-tall'), '1');
+  assert.match(a.sv.style.verticalAlign, /^calc\(.*- ?1\.452ex.*- ?0\.154em.*\)$|^calc\(.*- ?0\.154em.*- ?1\.452ex.*\)$/);
+
+  const b = mk('3.1ex', '0ex');
+  adjustTallSvgs(b.box, true, false);
+  assert.equal(b.sv.getAttribute('data-tall'), '1');
+  assert.equal(b.sv.style.verticalAlign, '-0.154em');
+
+  const c = mk('3.5ex', '-1.452ex');
+  adjustTallSvgs(c.box, false, false);
+  assert.equal(c.sv.getAttribute('data-tall'), '1');
+  assert.equal(c.sv.style.verticalAlign, '-1.452ex');
+
+  const d = mk('2.1ex', '-0.5ex');
+  adjustTallSvgs(d.box, true, false);
+  assert.equal(d.sv.getAttribute('data-tall'), null);
+  assert.equal(d.sv.style.verticalAlign, '-0.5ex');
+});
+
+test('autoFences sizes paired absolute-value and norm bars without breaking separators or array specs (Bug #5)', () => {
+  const L = `${B}mathopen{}${B}left`, R = `${B}mathclose{}`;
+  // tall fraction and exact Screenshot 1 equation
+  assert.equal(autoFences(`|${B}frac{5}{-15}|`), `${L}|${B}frac{5}{-15}${B}right|${R}`);
+  assert.equal(
+    autoFences(`|1 - ${B}log_{${B}frac{1}{5}} x| + 2 = |3 - ${B}log_{${B}frac{1}{5}} x|`),
+    `${L}|1 - ${B}log_{${B}frac{1}{5}} x${B}right|${R} + 2 = ${L}|3 - ${B}log_{${B}frac{1}{5}} x${B}right|${R}`
+  );
+  // separate pairs and products
+  assert.equal(autoFences('|a| + |b|'), `${L}|a${B}right|${R} + ${L}|b${B}right|${R}`);
+  assert.equal(autoFences('|a||b|'), `${L}|a${B}right|${R}${L}|b${B}right|${R}`);
+  // nested absolute values
+  assert.equal(autoFences('|1 - |x||'), `${L}|1 - ${L}|x${B}right|${R}${B}right|${R}`);
+  assert.equal(autoFences('||x| - |y||'), `${L}|${L}|x${B}right|${R} - ${L}|y${B}right|${R}${B}right|${R}`);
+  assert.equal(autoFences('| |x| - 1 |'), `${L}| ${L}|x${B}right|${R} - 1 ${B}right|${R}`);
+  // norm bars and explicit \lvert/\rvert, \lVert/\rVert
+  assert.equal(autoFences(`${B}|a${B}| + ${B}|b${B}|`), `${L}${B}|a${B}right${B}|${R} + ${L}${B}|b${B}right${B}|${R}`);
+  assert.equal(autoFences(`${B}|${B}frac{v}{${B}|v${B}|}${B}|`), `${L}${B}|${B}frac{v}{${L}${B}|v${B}right${B}|${R}}${B}right${B}|${R}`);
+  assert.equal(autoFences(`${B}lvert ${B}frac{a}{b} ${B}rvert`), `${L}${B}lvert ${B}frac{a}{b} ${B}right${B}rvert${R}`);
+  assert.equal(autoFences(`${B}lVert v ${B}rVert`), `${L}${B}lVert v ${B}right${B}rVert${R}`);
+  // already-sized delimiters stay untouched
+  assert.equal(autoFences(`${B}left|x${B}right|`), `${B}left|x${B}right|`);
+  // separators (set-builder, conditional probability, divisibility, evaluation bar) stay untouched
+  assert.equal(autoFences(`${B}{x ${B}in ${B}mathbb{R} ${B}mid x > 0${B}}`), `${L}${B}{x ${B}in ${B}mathbb{R} ${B}mid x > 0${B}right${B}}${R}`);
+  assert.equal(autoFences(`${B}{x | x > 0${B}}`), `${L}${B}{x | x > 0${B}right${B}}${R}`);
+  assert.equal(autoFences(`${B}{x | |x| < 1${B}}`), `${L}${B}{x | ${L}|x${B}right|${R} < 1${B}right${B}}${R}`);
+  assert.equal(autoFences('P(A | B)'), `P${L}(A | B${B}right)${R}`);
+  assert.equal(autoFences('P(A | B) + P(C | D)'), `P${L}(A | B${B}right)${R} + P${L}(C | D${B}right)${R}`);
+  assert.equal(autoFences('a | b'), 'a | b');
+  assert.equal(autoFences('f(x)|_{x=0}'), `f${L}(x${B}right)${R}|_{x=0}`);
+  // array column specification and postfix/text inside abs
+  assert.equal(autoFences(`${B}begin{array}{|c|c|} a & b ${B}end{array}`), `${B}begin{array}{|c|c|} a & b ${B}end{array}`);
+  assert.equal(autoFences(`|${B}text{foo}|`), `${L}|${B}text{foo}${B}right|${R}`);
+  assert.equal(autoFences('|x|^2 + |n!|'), `${L}|x${B}right|${R}^2 + ${L}|n!${B}right|${R}`);
 });

@@ -250,7 +250,7 @@ export function renderSVG(tex, display, bold, wrap, font) {
         if (/^\\(left|right|[bB]igg?[lr]?)/.test(l)) { g.setAttribute('stroke', 'currentColor'); g.setAttribute('stroke-width', '36'); g.setAttribute('stroke-linejoin', 'round'); }
       }
       // tall pieces (taller than a line of text with an exponent): room above and below them (see doksi.css)
-      for (const sv of node.querySelectorAll(':scope > svg')) if (parseFloat(sv.getAttribute('height')) >= 2.9) sv.setAttribute('data-tall', '1');
+      adjustTallSvgs(node, wrap, display);
       return { html: node.outerHTML, error: false };
     })
     .catch(() => null)
@@ -258,6 +258,24 @@ export function renderSVG(tex, display, bold, wrap, font) {
   cache.set(key, p);
   if (cache.size > 3000) { const old = cache.keys().next().value; cache.delete(old); done.delete(old); }   // both stay bounded
   return p;
+}
+const TALL_WRAP_MARGIN_EM = 0.154;
+/** Mark tall MathJax SVGs (`height >= 2.9ex`) with `data-tall="1"`. For wrapping inline formulas, doksi.css adds
+ *  `margin: .154em 0` to `svg[data-tall]` for vertical breathing room; because CSS `vertical-align` positions an
+ *  inline replaced element's bottom *margin* edge, that bottom margin lifts the formula up by `.154em` unless
+ *  `vertical-align` compensates by `-0.154em`. */
+export function adjustTallSvgs(node, wrap, display) {
+  for (const sv of node.querySelectorAll(':scope > svg')) {
+    if (parseFloat(sv.getAttribute('height')) >= 2.9) {
+      sv.setAttribute('data-tall', '1');
+      if (wrap && !display) {
+        const va = (sv.style.verticalAlign || '').trim();
+        sv.style.verticalAlign = va && va !== '0' && va !== '0px' && va !== '0ex' && va !== '0em'
+          ? `calc(${va} - ${TALL_WRAP_MARGIN_EM}em)`
+          : `-${TALL_WRAP_MARGIN_EM}em`;
+      }
+    }
+  }
 }
 export function clearMathCache() { cache.clear(); done.clear(); }
 
@@ -390,12 +408,15 @@ export function primesTeX(t) {
 }
 const OPT_ARG_CMD = /^\\(sqrt|xrightarrow|xleftarrow|xleftrightarrow|xRightarrow|xLeftarrow|xLeftrightarrow|stackrel|raisebox|makebox|framebox|parbox)$/;
 const INTERVAL_OP = /^([=<>+,;:]|\\(?:cup|cap|setminus|in|notin|subset|subseteq|supset|supseteq|land|lor|Rightarrow|Leftarrow|Leftrightarrow|iff|implies|to|rightarrow|leftarrow|leftrightarrow|ne|le|ge|leq|geq|approx|equiv|mid|quad|qquad|,|;|!|\s|text(?:rm|it|bf)?\b.*|mbox\b.*|hbox\b.*))$/;
+const BAR_PREFIX_OP = /^([+\-=<>*/,:;^_~]|\\(?:pm|mp|times|div|cdot|ast|star|circ|bullet|oplus|ominus|otimes|cup|cap|setminus|uplus|sqcap|sqcup|vee|wedge|land|lor|neg|lnot|le|ge|leq|geq|ne|neq|approx|equiv|sim|simeq|cong|propto|in|notin|ni|subset|subseteq|supset|supseteq|to|rightarrow|leftarrow|leftrightarrow|Rightarrow|Leftarrow|Leftrightarrow|iff|implies|mapsto|mid|parallel|perp|sum|prod|coprod|int|iint|iiint|oint|lim|limsup|liminf|sup|inf|max|min|arg|det|dim|gcd|hom|ker|lg|ln|log|Pr|sec|sin|sinh|cos|cosh|tan|tanh|cot|coth|csc|arcsin|arccos|arctan|tg|ctg|arctg|arcctg|sh|ch|th|cth|exp|deg|sgn|quad|qquad|,|;|!|:|\s|left\b.*|middle\b.*|[bB]igg?[lm]\b.*|operatorname\b.*))$/;
 /**
- * Brackets typed as they are – ( ) [ ] \{ \} – grow with what is between them, as if written with \left … \right.
- * Pairs are found within the same group and alignment cell; a bracket that has no pair (a Hungarian interval such as
- * ]a; b[ or [a; b[) stays as it is, and so does one written with \left, \right, \big…, optional [...] arguments of
- * \sqrt / \xrightarrow / \begin{...}, and anything in \text{…}. \mathopen{} / \mathclose{} keep TeX's spacing of a
- * plain bracket: f(x) gets no space before the bracket, as with the mleftright package.
+ * Brackets and absolute-value / norm bars typed as they are – ( ) [ ] \{ \} | \| \lvert \rvert \lVert \rVert – grow
+ * with what is between them, as if written with \left … \right. Pairs are found within the same group and alignment
+ * cell; a bracket that has no pair (a Hungarian interval such as ]a; b[ or [a; b[), a single separator bar (such as
+ * \{x | x > 0\} or P(A | B)), and anything written with \left, \right, \big…, optional [...] arguments of
+ * \sqrt / \xrightarrow / \begin{...}, column specs of \begin{array}{...}, or \text{…} stay as they are.
+ * \mathopen{} / \mathclose{} keep TeX's spacing of a plain delimiter: f(x) gets no space before the bracket, as with
+ * the mleftright package.
  */
 export function autoFences(s) {
   const toks = [], n = s.length;
@@ -420,13 +441,22 @@ export function autoFences(s) {
         if (e > 0) {
           let endPos = e + 1;
           if (cmd === '\\begin') {
+            const envName = s.slice(j + 1, e).trim();
             let k2 = endPos; while (s[k2] === ' ') k2++;
             if (s[k2] === '[') { const e2 = groupEnd(k2, '[', ']'); if (e2 > 0) endPos = e2 + 1; }
+            if (envName === 'array' || envName === 'tabular') {
+              let k3 = endPos; while (s[k3] === ' ') k3++;
+              if (s[k3] === '{') { const e3 = groupEnd(k3, '{', '}'); if (e3 > 0) endPos = e3 + 1; }
+            }
           }
           toks.push({ t: s.slice(i, endPos), k: 'cell' }); i = endPos; prev = 'x'; continue;
         }
       }
       if (cmd === '\\{' || cmd === '\\}') { toks.push({ t: cmd, k: cmd === '\\{' ? 'o' : 'c' }); i += 2; prev = cmd; continue; }
+      if (cmd === '\\lvert' || cmd === '\\lVert') { toks.push({ t: cmd, k: 'o' }); i += cmd.length; prev = cmd; continue; }
+      if (cmd === '\\rvert' || cmd === '\\rVert') { toks.push({ t: cmd, k: 'c' }); i += cmd.length; prev = cmd; continue; }
+      if (cmd === '\\|' || cmd === '\\Vert') { toks.push({ t: cmd, k: 'bar', barType: '\\|' }); i += cmd.length; prev = cmd; continue; }
+      if (cmd === '\\vert') { toks.push({ t: cmd, k: 'bar', barType: '|' }); i += cmd.length; prev = cmd; continue; }
       if (cmd === '\\\\') { toks.push({ t: cmd, k: 'cell' }); i += 2; prev = cmd;
         if (/^\s*\[/.test(s.slice(i))) { const j = s.indexOf('[', i), e = groupEnd(j, '[', ']'); if (e > 0) { toks.push({ t: s.slice(i, e + 1), k: 'x' }); i = e + 1; } }   // \\[2pt]
         continue; }
@@ -437,6 +467,7 @@ export function autoFences(s) {
     }
     if (c === '(' || c === '[') toks.push({ t: c, k: 'o' });
     else if (c === ')' || c === ']') toks.push({ t: c, k: 'c' });
+    else if (c === '|') toks.push({ t: c, k: 'bar', barType: '|' });
     else if (c === '{') toks.push({ t: c, k: 'g+' });
     else if (c === '}') toks.push({ t: c, k: 'g-' });
     else if (c === '&') toks.push({ t: c, k: 'cell' });
@@ -447,7 +478,12 @@ export function autoFences(s) {
   const prevNonWs = idx => { for (let j = idx - 1; j >= 0; j--) if (!/^\s+$/.test(toks[j].t)) return toks[j]; return null; };
   const nextNonWs = idx => { for (let j = idx + 1; j < toks.length; j++) if (!/^\s+$/.test(toks[j].t)) return toks[j]; return null; };
   const isBoundary = tk => !tk || tk.k === 'cell' || tk.k === 'g+' || tk.k === 'g-' || INTERVAL_OP.test(tk.t);
-  const canMatch = (openT, closeT) => openT === '\\{' ? closeT === '\\}' : closeT !== '\\}';
+  const canMatch = (openT, closeT) => {
+    if (openT === '\\{') return closeT === '\\}';
+    if (openT === '\\lvert') return closeT === '\\rvert';
+    if (openT === '\\lVert') return closeT === '\\rVert';
+    return closeT === ')' || closeT === ']';
+  };
   // pairs: an opening and a compatible closing one at the same depth, skipping Hungarian reversed interval brackets
   const stack = [];
   let depth = 0;
@@ -481,12 +517,26 @@ export function autoFences(s) {
       }
       let matchIdx = -1;
       for (let sIdx = stack.length - 1; sIdx >= 0 && stack[sIdx].d === depth; sIdx--) {
-        if (canMatch(stack[sIdx].tk.t, tk.t)) { matchIdx = sIdx; break; }
+        if (stack[sIdx].tk.k === 'o' && canMatch(stack[sIdx].tk.t, tk.t)) { matchIdx = sIdx; break; }
       }
       if (matchIdx >= 0) {
         const o = stack[matchIdx].tk;
         stack.length = matchIdx;
         o.t = '\\mathopen{}\\left' + o.t; tk.t = '\\right' + tk.t + '\\mathclose{}';
+      }
+    } else if (tk.k === 'bar') {
+      const top = stack.length && stack[stack.length - 1].d === depth ? stack[stack.length - 1] : null;
+      const p = prevNonWs(idx);
+      const startsNew = !p || p.k === 'o' || p.k === 'g+' || p.k === 'cell' || p._barRole === 'o' || BAR_PREFIX_OP.test(p.t);
+      if (top && top.tk.k === 'bar' && top.tk.barType === tk.barType && !startsNew) {
+        const o = top.tk;
+        stack.pop();
+        tk._barRole = 'c';
+        o.t = '\\mathopen{}\\left' + o.t;
+        tk.t = '\\right' + tk.t + '\\mathclose{}';
+      } else {
+        tk._barRole = 'o';
+        stack.push({ tk, d: depth });
       }
     }
   }

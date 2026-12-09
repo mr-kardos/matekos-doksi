@@ -5,27 +5,63 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
-const REL = '=<>≤≥≠≈≡∼≅∝∈∉⊂⊃⊆⊇→←↔⇒⇐⇔';
-const BIN = '+−±∓×÷⋅·∘∪∩∖';
-const FN = /(?<![\p{L}\d])(?:log|lg|ln|sin|cos|tg|ctg|tan|cot|exp|lim|max|min|arcsin|arccos|arctg|sgn)$/u;
-const isSp = c => c === ' ' || c === ' ';
+const REL = '=<>≤≥≠≈≡∼≅∝∈∉⊂⊃⊆⊇→←↔⇒⇐⇔↦∣∥⊥';
+const BIN = '+−±∓×÷⋅·∘∪∩∖∧∨';
+const UNARY = '+−-±∓';
+const FN = /(?<![\p{L}\d])(?:log|lg|ln|sin|cos|tg|ctg|tan|cot|exp|lim|max|min|arcsin|arccos|arctg|arcctg|sh|ch|th|cth|sgn)$/u;
+const isSp = c => c === ' ' || c === '\u00a0';
 const kindOf = c => REL.includes(c) ? 'rel' : BIN.includes(c) ? 'bin' : null;
+const isLeftOp = c => !!c && (/[\p{L}\d]/u.test(c) || ')]}|°′″‴%\ufffc'.includes(c));
+const isRightOp = c => !!c && (/[\p{L}\d]/u.test(c) || '([{|°\ufffc'.includes(c));
+// TeX's \thickmuskip (5/18 em) around relations and \medmuskip (4/18 em) around binary operators
+const OP_EM = { rel: '0.2778em', bin: '0.2222em' };
 /** The spaces of a text that get a TeX width: [{at, kind}] (at: index in the text). */
 export function mathSpaces(text) {
   const out = [];
   for (let i = 0; i < text.length; i++) {
     if (!isSp(text[i])) continue;
-    const a = kindOf(text[i - 1] || ''), b = kindOf(text[i + 1] || '');
+    let a = kindOf(text[i - 1] || ''), b = kindOf(text[i + 1] || '');
+    // ASCII hyphen flanked by spaces ("a - b") acts as a binary minus; hyphenated words ("x-szel") stay untouched
+    if (!a && text[i - 1] === '-' && isSp(text[i - 2] || '')) a = 'bin';
+    if (!b && text[i + 1] === '-' && isSp(text[i + 2] || '')) b = 'bin';
     if (a === 'rel' || b === 'rel') out.push({ at: i, kind: 'rel' });
     else if (a || b) out.push({ at: i, kind: 'bin' });
     else if (FN.test(text.slice(Math.max(0, i - 8), i)) && /[\p{L}\d(]/u.test(text[i + 1] || '')) out.push({ at: i, kind: 'op' });
   }
   return out;
 }
+/** Unspaced math operators in normal text ("x=2", "a+b", "x =2") that need TeX horizontal margins on any side
+ *  without a space, so they match TeX renders without doubling up existing spaces or breaking unary signs / prose. */
+export function mathOpMargins(text) {
+  const out = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i], prev = text[i - 1] || '', next = text[i + 1] || '';
+    if (REL.includes(c)) {
+      const left = !isSp(prev) && isLeftOp(prev);
+      const right = !isSp(next) && (isRightOp(next) || (UNARY.includes(next) && isRightOp(text[i + 2] || '')));
+      if (left || right) out.push({ at: i, kind: 'rel', left, right });
+    } else if (BIN.includes(c)) {
+      if (prev === c || next === c) continue;                     // e.g. "C++"
+      let j = i - 1;
+      while (j >= 0 && isSp(text[j])) j--;
+      if (!isLeftOp(text[j] || '')) continue;                     // unary sign ("−3", "y = −3", "(-2)", "+5")
+      const hasRight = isSp(next) || isRightOp(next) || (UNARY.includes(next) && isRightOp(text[i + 2] || ''));
+      const left = !isSp(prev) && isLeftOp(prev) && hasRight;
+      const right = !isSp(next) && isRightOp(next);
+      if (left || right) out.push({ at: i, kind: 'bin', left, right });
+    }
+  }
+  return out;
+}
 function blockDecos(node, pos) {
   // the text of the block with every inline node (formula, picture, tab) as one character that is never a sign
-  const text = node.textBetween(0, node.content.size, undefined, '￼'), out = [];
+  const text = node.textBetween(0, node.content.size, undefined, '\ufffc'), out = [];
   for (const s of mathSpaces(text)) out.push(Decoration.inline(pos + 1 + s.at, pos + 2 + s.at, { class: 'msp-' + s.kind }));
+  for (const op of mathOpMargins(text)) {
+    const w = OP_EM[op.kind];
+    const style = (op.left ? `margin-left:${w};` : '') + (op.right ? `margin-right:${w};` : '');
+    out.push(Decoration.inline(pos + 1 + op.at, pos + 2 + op.at, { class: 'mso-' + op.kind, style }));
+  }
   return out;
 }
 function build(doc) {
