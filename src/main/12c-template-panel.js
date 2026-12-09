@@ -321,7 +321,7 @@ function presetName() {
   const cards = PRESETS.map(([k, l, locked, a, b]) => `<button class="pbcard${tpl.preset === k ? ' on' : ''}${locked ? ' locked' : ''}" data-preset="${k}" title="${locked ? 'Hamarosan' : l}"><i style="--a:${a};--b:${b}"></i><span>${locked ? svg('lock') : ''}${l}</span>${locked ? '<small>hamarosan</small>' : ''}</button>`);
   if (customTpl) cards.push(`<button class="pbcard custom${tpl.preset === 'custom' ? ' on' : ''}" data-preset="custom" title="Sablonfájlból: ${esc(customTpl.name)}"><i style="--a:#ffffff;--b:#2e4a9e"></i><span>${esc(customTpl.name)}</span><small>sablonfájlból</small></button>`);
   $('#presetBox').innerHTML = `<div class="pbhead"><b>Sablonok</b></div><div class="pbgrid">${cards.join('')}</div>
-    <div class="pbfile">${tpl.preset === 'custom' && customTpl ? `<button class="btn primary" id="tplUpdate" title="A sablonfájl felülírása a mostani beállításokkal (különben a változások csak ebbe a dokumentumba kerülnek)">Sablonfájl frissítése</button>` : ''}<button class="btn" id="tplToFile" title="A jobb oldali panel minden beállítása – az élőfejjel és az élőlábbal együtt – egy Matekos Doksi Sablon fájlba">Sablon mentése fájlba…</button><button class="btn" id="tplFromFile" title="Egy Matekos Doksi Sablon fájl használata ebben a dokumentumban">Sablonfájl importálása…</button></div>`;
+    <div class="pbfile">${tpl.preset === 'custom' && customTpl ? `<button class="btn primary" id="tplUpdate" title="A sablonfájl felülírása a mostani beállításokkal (különben a változások csak ebbe a dokumentumba kerülnek)">Sablonfájl frissítése</button>` : ''}<button class="btn" id="tplToFile" title="A jobb oldali panel minden beállítása – az élőfejjel és az élőlábbal együtt – egy Matekos Doksi Sablon fájlba">Sablon létrehozása</button><button class="btn" id="tplFromFile" title="Egy Matekos Doksi Sablon fájl használata ebben a dokumentumban">Sablonfájl importálása…</button></div>`;
 }
 $('#presetBox').addEventListener('click', async e => {
   if (e.target.closest('#tplUpdate')) {
@@ -367,6 +367,8 @@ $('#presetBox').addEventListener('click', async e => {
     customTpl = { name: r.name.replace(/\.mdsab$/i, ''), tpl: r.data.tpl, path: templateFilePath() };
     tpl = normalizeTpl(JSON.parse(JSON.stringify(customTpl.tpl))); tpl.preset = 'custom';
     fillPanel(); markDirty(); applyTpl(true); saveSoon(); noteTplChange();
+    if (tpl.headerFont) loadTextFamily(tpl.headerFont).then(() => relayout(30));
+    if (tpl.footerFont && tpl.footerFont !== tpl.headerFont) loadTextFamily(tpl.footerFont).then(() => relayout(30));
     toast('Sablonfájl használatban: ' + customTpl.name);
     return;
   }
@@ -379,10 +381,22 @@ $('#presetBox').addEventListener('click', async e => {
   let src = DEFAULT_TPL;
   if (b.dataset.preset === 'custom') src = JSON.parse(JSON.stringify(customTpl.tpl));
   else if (b.dataset.preset !== 'ures') {                    // a ready-made template of the app (public/presets)
-    try { const r = await fetch(`./presets/${b.dataset.preset}.mdsab`); src = (await r.json()).tpl; } catch (err) { toast('A sablon nem tölthető be.'); return; }
+    try {
+      let r = await fetch(`./presets/${b.dataset.preset}.mdsab`);
+      if (!r.ok) r = await fetch(`/presets/${b.dataset.preset}.mdsab`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const parsed = await r.json();
+      if (!parsed || !parsed.tpl) throw new Error('Érvénytelen sablonfájl');
+      src = parsed.tpl;
+    } catch (err) {
+      toast('A sablon nem tölthető be: ' + errText(err));
+      return;
+    }
   }
   tpl = normalizeTpl(src); tpl.preset = b.dataset.preset;
   fillPanel(); markDirty(); applyTpl(true); saveSoon(); noteTplChange();
+  if (tpl.headerFont) loadTextFamily(tpl.headerFont).then(() => relayout(30));
+  if (tpl.footerFont && tpl.footerFont !== tpl.headerFont) loadTextFamily(tpl.footerFont).then(() => relayout(30));
   toast('Sablon: ' + presetLabel());
 });
 

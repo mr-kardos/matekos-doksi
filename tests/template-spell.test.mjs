@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { DEFAULT_TPL, merge, normalizeTpl, geometry } from '../src/template.js';
 import { isMathProseToken, checkWord, getUserWords, addUserWord, removeUserWord, ignoreWord, resetIgnored, loadSpell, onSpellError } from '../src/spell.js';
@@ -59,6 +60,24 @@ test('normalizeTpl clamps extreme dimensions and sanitizes CSS-facing values', (
   mutated.margins.bottom = 250;
   const g = geometry(mutated);
   assert.ok(g.contentBottom(0) - g.contentTop(0) > 50, 'printable height stays positive');
+});
+
+test('feladatsor.mdsab preset normalizes cleanly without stripping images, fonts, or margins', () => {
+  const raw = JSON.parse(fs.readFileSync(new URL('../public/presets/feladatsor.mdsab', import.meta.url), 'utf8'));
+  assert.equal(raw.app, 'matekos-doksi-sablon');
+  assert.ok(raw.tpl && typeof raw.tpl === 'object');
+  const t = normalizeTpl(raw.tpl);
+  assert.deepEqual(t.margins, { top: 33, bottom: 19, left: 20, right: 20 });
+  assert.equal(t.headerFont, 'montserrat');
+  assert.equal(t.footerFont, 'montserrat');
+  assert.equal(t.font, 'bonum');
+  assert.equal(t.lists.num, 'decimal-paren');
+  assert.equal(t.wm.type, 'image');
+  assert.ok(t.wm.img.startsWith('data:image/png;base64,'), 'watermark image data URL preserved');
+  assert.ok(t.header.odd.img.l.src.startsWith('data:image/png;base64,'), 'header left logo preserved');
+  assert.ok(t.header.odd.img.r.src.startsWith('data:image/png;base64,'), 'header right logo preserved');
+  const g = geometry(t);
+  assert.ok(g.colW > 400 && g.contentBottom(0) - g.contentTop(0) > 600, 'valid printable page geometry');
 });
 
 test('sample.js embeds a natively pinned paragraph-relative image so startup stays clean', () => {
