@@ -18,14 +18,27 @@ function listAround(state, typeName) {
   }
   return null;
 }
+function innermostList(state) {
+  const { $from } = state.selection;
+  for (let d = $from.depth; d > 0; d--) {
+    const n = $from.node(d);
+    if (n.type.name === 'bulletList' || n.type.name === 'orderedList') return { node: n, pos: $from.before(d) };
+  }
+  return null;
+}
 function applyListAttrs(typeName, attrs) {
   const ed = AE();
-  if (!ed.isActive(typeName)) { ed.chain().focus()[typeName === 'bulletList' ? 'toggleBulletList' : 'toggleOrderedList']().run(); }
+  const inner = innermostList(ed.state);
+  if (!inner || inner.node.type.name !== typeName) { ed.chain().focus()[typeName === 'bulletList' ? 'toggleBulletList' : 'toggleOrderedList']().run(); }
   const st = ed.state, r = listAround(st, typeName);
   if (!r) return;
   const { node, pos, a, b } = r, ordered = typeName === 'orderedList';
   const own = ordered && 'start' in attrs ? { cont: false, restart: true } : {};        // a start number set here: numbering starts again (and stays apart from the list before it)
-  if (a === 0 && b === node.childCount - 1) { ed.chain().focus().updateAttributes(typeName, { ...attrs, ...own }).run(); return; }
+  if (a === 0 && b === node.childCount - 1) {
+    ed.view.dispatch(st.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attrs, ...own }).scrollIntoView());
+    ed.view.focus();
+    return;
+  }
   const items = []; node.forEach(c => items.push(c));
   const parts = [];
   if (a > 0) parts.push(node.type.create(node.attrs, items.slice(0, a)));
@@ -136,13 +149,13 @@ function listAroundAny(state) {
 }
 function applyFirstLine() {
   const kind = $('#pfFirstKind').value, v = Math.max(0, parseFloat(String($('#pfFirstVal').value).replace(',', '.')) || 0);
-  const { state } = editor, tr = state.tr;
+  const ed = AE(), { state } = ed, tr = state.tr;
   const outer = listAroundAny(state);
   if (outer && (kind === 'hang' || (outer.node.attrs.gap && kind === 'none'))) {
     // a list: the same symbol-to-text gap on every level; the inner symbols stand where the outer text starts
     tr.setNodeMarkup(outer.pos, undefined, { ...outer.node.attrs, gap: kind === 'hang' && v ? v : null });
     outer.node.descendants((n, rel) => { if (n.type.name === 'paragraph' && (n.attrs.hang || n.attrs.firstLine)) tr.setNodeMarkup(outer.pos + 1 + rel, undefined, { ...n.attrs, hang: null, firstLine: null }); });
-    editor.view.dispatch(tr); return;
+    ed.view.dispatch(tr); return;
   }
   let { from, to } = state.selection;
   if (kind === 'hang') {             // in a list: every level of the whole list gets the same hanging indent
@@ -160,7 +173,7 @@ function applyFirstLine() {
     else na = { firstLine: -v, hang: null, indentLeft: (base || 0) + v };
     tr.setNodeMarkup(pos, undefined, { ...a, ...na });
   });
-  AE().view.dispatch(tr);
+  ed.view.dispatch(tr);
 }
 $('#pfFirstKind').addEventListener('change', applyFirstLine);
 /* tab stops of the selected paragraphs */
@@ -228,8 +241,12 @@ $('#popRule').addEventListener('click', e => {
   closePops();
 });
 $('#popRule').onopen = () => { const a = AE().isActive('heading') ? AE().getAttributes('heading') : AE().getAttributes('paragraph');
-  $('[data-rule="top"]').classList.toggle('on', !!a.ruleTop); $('[data-rule="bottom"]').classList.toggle('on', !!a.ruleBottom); };
-swatches($('#swRule'), ['#111111', '#5d6875', '#9aa3ad', '#da291c', '#1f5f74', '#2e4a9e', '#1e8449'], c => { ruleC = c === 'none' ? '#111111' : c; showPop('popRule', $('[data-pop="popRule"]')); });
+  $('[data-rule="top"]').classList.toggle('on', !!a.ruleTop); $('[data-rule="bottom"]').classList.toggle('on', !!a.ruleBottom);
+  for (const s of $$('#swRule button[data-c]')) s.classList.toggle('on', s.dataset.c.toLowerCase() === ruleC.toLowerCase()); };
+swatches($('#swRule'), ['#111111', '#5d6875', '#9aa3ad', '#da291c', '#1f5f74', '#2e4a9e', '#1e8449'], c => {
+  ruleC = c === 'none' ? '#111111' : c;
+  for (const s of $$('#swRule button[data-c]')) s.classList.toggle('on', s.dataset.c.toLowerCase() === ruleC.toLowerCase());
+}, null, true);
 $('#pfFirstVal').addEventListener('change', applyFirstLine);
 $('#popPara').addEventListener('change', e => {
   const k = e.target.dataset.pf; if (!k) return;
@@ -266,7 +283,7 @@ function tableCmd(cmd) {
     if (relN === relS || done.has(relN)) continue; done.add(relN);
     const nCell = table.nodeAt(relN), sCell = table.nodeAt(relS); if (!nCell || !sCell) continue;
     const keep = { colspan: nCell.attrs.colspan, rowspan: nCell.attrs.rowspan, colwidth: nCell.attrs.colwidth };
-    tr.setNodeMarkup(tr.mapping.map(start + relN), undefined, { ...sCell.attrs, ...keep });
+    tr.setNodeMarkup(tr.mapping.map(start + relN), undefined, { ...sCell.attrs, ...keep, cmt: null });
     const sp = sCell.firstChild, np = nCell.firstChild;
     if (sp && np && np.type === sp.type) tr.setNodeMarkup(tr.mapping.map(start + relN + 1), undefined, { ...sp.attrs });
   }
@@ -279,7 +296,7 @@ function tableCmd(cmd) {
 
 /** The document range of the visual line the cursor is in. */
 function currentLineRange() {
-  const v = editor.view, sel = editor.state.selection, $p = sel.$from;
+  const ed = AE(), v = ed.view, sel = ed.state.selection, $p = sel.$from;
   if (!$p.parent.isTextblock || !$p.parent.content.size) return null;
   const k = v.coordsAtPos(sel.from), y = (k.top + k.bottom) / 2;
   const blk = v.nodeDOM($p.before());

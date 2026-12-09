@@ -166,6 +166,47 @@ export const ListItemAttrs = Extension.create({
       // an invisible holder item: lets the first item of a list stand one level deeper
       ghost: { default: false, keepOnSplit: false, parseHTML: el => el.hasAttribute('data-ghost'), renderHTML: a => a.ghost ? { 'data-ghost': '1' } : {} }
     } }];
+  },
+  addProseMirrorPlugins() {
+    const isEmptyGhostPara = $p => $p.depth >= 2 && $p.parent.isTextblock && !$p.parent.content.size
+      && $p.node($p.depth - 1).type.name === 'listItem' && !!$p.node($p.depth - 1).attrs.ghost && $p.index($p.depth - 1) === 0;
+    return [new Plugin({
+      appendTransaction(trs, oldState, state) {
+        let tr = null;
+        if (trs.some(t => t.docChanged)) {
+          state.doc.descendants((n, pos) => {
+            if (n.type.name === 'listItem' && n.attrs.ghost && n.firstChild && n.firstChild.content.size > 0) {
+              if (!tr) tr = state.tr;
+              tr.setNodeMarkup(pos, undefined, { ...n.attrs, ghost: false });
+            }
+          });
+        }
+        const st = tr ? state.apply(tr) : state;
+        const sel = st.selection;
+        if (sel.empty && sel instanceof TextSelection && isEmptyGhostPara(sel.$from)) {
+          const forward = sel.from >= oldState.selection.from;
+          const tryDir = dir => {
+            let cur = sel;
+            for (let step = 0; step < 10; step++) {
+              const $f = cur.$from;
+              const edge = dir > 0 ? Math.min(st.doc.content.size, $f.after($f.depth)) : Math.max(0, $f.before($f.depth - 1));
+              let cand = null;
+              try { cand = TextSelection.near(st.doc.resolve(edge), dir); } catch (e) { return null; }
+              if (!cand || cand.from === cur.from) return null;
+              if (!isEmptyGhostPara(cand.$from)) return cand;
+              cur = cand;
+            }
+            return null;
+          };
+          const next = tryDir(forward ? 1 : -1) || tryDir(forward ? -1 : 1);
+          if (next && next.from !== sel.from) {
+            if (!tr) tr = state.tr;
+            tr.setSelection(next).setMeta('addToHistory', false);
+          }
+        }
+        return tr;
+      }
+    })];
   }
 });
 const isList = n => n && (n.type.name === 'bulletList' || n.type.name === 'orderedList');
@@ -267,7 +308,7 @@ export function deleteEmptyListItem(view) {
   const nodes = rebuild(items, st.schema);
   const tr = st.tr.replaceWith(outerPos, outerPos + outer.nodeSize, nodes);
   // cursor: end of the previous item's text
-  const starts = []; const walk = (n, p) => n.forEach((c, o) => { const cp = p + 1 + o; if (c.type.name === 'listItem') { starts.push([cp, c]); c.forEach((g, go) => { if (isList(g)) walk(g, cp + 1 + go); }); } });
+  const starts = []; const walk = (n, p) => n.forEach((c, o) => { const cp = p + 1 + o; if (c.type.name === 'listItem') { if (!c.attrs.ghost) starts.push([cp, c]); c.forEach((g, go) => { if (isList(g)) walk(g, cp + 1 + go); }); } });
   let p = outerPos; for (const n of nodes) { walk(n, p); p += n.nodeSize; }
   const t = starts[Math.max(0, prev)];
   if (t) { let endPos = t[0] + 1; t[1].forEach((c, o) => { if (!isList(c)) endPos = t[0] + 1 + o + c.nodeSize - 1; }); try { tr.setSelection(TextSelection.create(tr.doc, endPos)); } catch (e) { /* mapped */ } }
@@ -295,8 +336,8 @@ export const ListJoin = Extension.create({
             if (prev && /^(orderedList|bulletList)$/.test(c.type.name) && prev.type === c.type) {
               const a = prev.attrs, b = c.attrs;
               const same = c.type.name === 'orderedList'
-                ? (a.numStyle || null) === (b.numStyle || null) && (b.start == null || b.start === 1) && !b.cont && !b.restart
-                : (a.bulletChar || '') === (b.bulletChar || '') && (a.bulletImage || '') === (b.bulletImage || '');
+                ? (a.numStyle || listDefaults.num) === (b.numStyle || listDefaults.num) && (a.gap ?? null) === (b.gap ?? null) && (b.start == null || b.start === 1) && !b.cont && !b.restart
+                : (a.bulletChar || '') === (b.bulletChar || '') && (a.bulletImage || '') === (b.bulletImage || '') && (a.bulletSize ?? 0.9) === (b.bulletSize ?? 0.9) && (a.gap ?? null) === (b.gap ?? null);
               if (same) joins.push(cp);
             }
             prev = c;
@@ -318,9 +359,38 @@ export const ListJoin = Extension.create({
    text of this level starts (like a hanging indent of that width). The room is never smaller than the list's own
    setting (0,8 cm by default). */
 const CM_PX = 96 / 2.54;
+/** Collect only the markers belonging to listEl itself (excluding nested .lm-up markers from outer lists,
+ *  and including this list's own carried .lm-up markers rendered inside same-line inner lists). */
+function ownListMarkers(listEl) {
+  const out = [];
+  for (const li of listEl.querySelectorAll(':scope > li')) {
+    const first = li.firstElementChild;
+    if (!first) continue;
+    if (first.classList.contains('lm-collapsed')) {
+      let curLi = li, depth = 0;
+      while (curLi) {
+        const sub = curLi.querySelector(':scope > ul, :scope > ol');
+        const subLi = sub && sub.querySelector(':scope > li');
+        if (!subLi) break;
+        depth++;
+        const subFirst = subLi.firstElementChild;
+        if (subFirst && !subFirst.classList.contains('lm-collapsed')) {
+          for (const m of subFirst.querySelectorAll(':scope > .lm.lm-up')) {
+            if (+m.style.getPropertyValue('--up') === depth) out.push(m);
+          }
+          break;
+        }
+        curLi = subLi;
+      }
+    } else {
+      for (const m of first.querySelectorAll(':scope > .lm:not(.lm-up)')) out.push(m);
+    }
+  }
+  return out;
+}
 export function neededGapPx(listEl, scale = 1, gapCm = null) {
   let need = 0;
-  for (const lm of listEl.querySelectorAll(':scope > li > :first-child > .lm')) {
+  for (const lm of ownListMarkers(listEl)) {
     const r = document.createRange(); r.selectNodeContents(lm);
     const w = r.getBoundingClientRect().width / (scale || 1), fs = parseFloat(getComputedStyle(lm).fontSize) || 16;
     if (w) need = Math.max(need, w + 0.3 * fs);
@@ -355,7 +425,7 @@ export const ListGapFit = Extension.create({
           view.state.doc.descendants((n, pos) => {
             if (n.type.name !== 'bulletList' && n.type.name !== 'orderedList') return;
             const dom = view.nodeDOM(pos); if (!dom || !dom.querySelectorAll) return;
-            const sig = Array.from(dom.querySelectorAll(':scope > li > :first-child > .lm'), m => m.textContent + m.style.fontSize).join('|');
+            const sig = ownListMarkers(dom).map(m => m.textContent + m.style.fontSize).join('|');
             let c = cache.get(n);
             if (!c || c.sig !== sig) { c = { sig, v: neededGapPx(dom, sc, n.attrs.gap) + 'px' }; cache.set(n, c); }
             if (dom.style.getPropertyValue('--gap').trim() !== c.v) stale = true;      // a list drawn again (e.g. its setting changed)

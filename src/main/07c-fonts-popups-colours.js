@@ -73,7 +73,7 @@ for (const p of $$('.pop')) p.addEventListener('mousedown', e => { if (e.target.
 /* colour pickers (Matekos Prezi): base colours, the document's own saved colours, any colour + eyedropper */
 let docColors = [];                 // saved with the document
 const pickers = [];
-function swatches(box, colors, onPick, noneLabel) {
+function swatches(box, colors, onPick, noneLabel, keepOpen = false) {
   box.className = 'cpicker';
   box.innerHTML = `<div class="swg">${colors.map(c => `<button class="sw" data-c="${c}" style="background:${c}" title="${c}" aria-label="${c}"></button>`).join('')}</div>
     <div class="libwrap" hidden><div class="ptitle">A dokumentum saját színei</div><div class="swg lib"></div></div>
@@ -87,12 +87,12 @@ function swatches(box, colors, onPick, noneLabel) {
   box.addEventListener('click', e => {
     const del = e.target.closest('[data-del]');
     if (del) { docColors = docColors.filter(c => c !== del.dataset.del); refreshPickers(); markDirty(); saveSoon(); e.stopPropagation(); return; }
-    const b = e.target.closest('button[data-c]'); if (b) { onPick(b.dataset.c); closePops(); }
+    const b = e.target.closest('button[data-c]'); if (b) { onPick(b.dataset.c); if (!keepOpen) closePops(); }
   });
   inp.addEventListener('input', () => pending(inp.value));
   inp.addEventListener('change', () => pending(inp.value));
-  ok.onclick = () => { onPick(inp.value); closePops(); };
-  save.onclick = () => { const c = inp.value.toLowerCase(); docColors = [...new Set([...docColors, c])]; refreshPickers(); markDirty(); saveSoon(); onPick(c); closePops(); };
+  ok.onclick = () => { onPick(inp.value); if (!keepOpen) closePops(); };
+  save.onclick = () => { const c = inp.value.toLowerCase(); docColors = [...new Set([...docColors, c])]; refreshPickers(); markDirty(); saveSoon(); onPick(c); if (!keepOpen) closePops(); };
   box.querySelector('.eyed').onclick = async () => {
     if (!window.EyeDropper) { toast('A pipetta ezen a gépen nem érhető el.'); return; }
     const pop = openPop, anchor = openAnchor;
@@ -110,7 +110,13 @@ swatches($('#swText'), ['#111111', '#5d6875', '#ffffff', '#da291c', '#c0392b', '
 swatches($('#swHi'), ['#fff176', '#c5f0a4', '#b3ecf5', '#f8bbd0', '#ffd59e', '#e1bee7', '#e0e0e0'], c => c === 'none' ? ch().unsetHighlight().run() : ch().setHighlight({ color: c }).run(), 'Nincs kiemelés');
 swatches($('#swShade'), ['#d9d9d9', '#dbe9ee', '#e8eef5', '#eaf4e4', '#fdf3d7', '#f9e1e1', '#ece6f5', '#eeeeee'], c => {
   const empty = AE().state.selection.empty;
-  if (c === 'none') return ch().unsetMark('lineShade').setParaAttrs({ shade: null }).run();
+  if (c === 'none') {
+    if (empty) {
+      const r = currentLineRange();
+      if (r) return AE().chain().focus(null, { scrollIntoView: false }).setTextSelection(r).unsetMark('lineShade').setTextSelection(AE().state.selection.from).setParaAttrs({ shade: null }).run();
+    }
+    return ch().extendMarkRange('lineShade').unsetMark('lineShade').setParaAttrs({ shade: null }).run();
+  }
   if (empty) {                                                // cursor only: just the line the cursor is in
     const r = currentLineRange();
     if (r) AE().chain().focus(null, { scrollIntoView: false }).setTextSelection(r).setMark('lineShade', { color: c }).setTextSelection(AE().state.selection.from).run();

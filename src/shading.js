@@ -113,16 +113,18 @@ export function drawShadeBands(layer, editorDom, stackEl, scale, pageOf, styleSh
     if (!lines[lines.length - 1].color) cur = null;
     prevBlock = block;
   }
-  // margin-to-margin lines above / below paragraphs (drawn here so they span the whole text column)
+  // margin-to-margin lines above / below paragraphs (clipped to the table cell when inside a table / two columns)
   const er = editorDom.getBoundingClientRect(), L0 = toX(er.left), W0 = er.width / scale;
   const rules = [];
   for (const b of editorDom.querySelectorAll('[data-rt],[data-rb]')) {
     const r = b.getBoundingClientRect(), cs = getComputedStyle(b);
+    const cellEl = b.closest('td,th'), cb = cellEl ? cellEl.getBoundingClientRect() : null;
+    const rl = cb ? toX(cb.left) : L0, rw = cb ? cb.width / scale : W0;
     const pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
     for (const [attr, y] of [['data-rt', toY(r.top) + pt - RULE_GAP / 2], ['data-rb', toY(r.bottom) - pb + RULE_GAP / 2]]) {
       const v = b.getAttribute(attr); if (!v) continue;
       const [w, c] = v.split(' '), px = (parseFloat(w) || 0.75) / 0.75;
-      rules.push(`<div class="rule" style="left:${L0}px;top:${y - px / 2}px;width:${W0}px;height:${px}px;background:${cssColor(c) || '#111111'}"></div>`);
+      rules.push(`<div class="rule" style="left:${rl}px;top:${y - px / 2}px;width:${rw}px;height:${px}px;background:${cssColor(c) || '#111111'}"></div>`);
     }
   }
   layer.innerHTML = bands.map(b => `<div style="left:${b.left}px;top:${b.top}px;width:${b.right - b.left}px;height:${b.bottom - b.top}px;background:${cssColor(b.color)}"></div>`).join('') + rules.join('');

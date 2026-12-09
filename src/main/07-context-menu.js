@@ -36,7 +36,7 @@ function ctxItems(e) {
     add('Külön sorban', () => k.setWrap('ctr'), w === 'ctr' ? '✓' : '');
     add('A szöveg sorában', () => k.setWrap('inl'), w === 'inl' ? '✓' : '');
     add('Megjegyzés hozzáadása', () => { const p = nodePos(imgEl); if (p != null) editor.commands.setNodeSelection(p); openCommentBox(); });
-    add('Kép cseréje…', () => pickImage(1600, url => { const p = nodePos(imgEl); if (p != null) { const n = editor.state.doc.nodeAt(p); editor.view.dispatch(editor.state.tr.setNodeMarkup(p, undefined, { ...n.attrs, src: url })); } }));
+    add('Kép cseréje…', () => pickImage(1600, url => k.replace(url)));
     add('Kép törlése', () => k.remove());
   } else {
     const hasSel = !sel.empty;
@@ -47,6 +47,10 @@ function ctxItems(e) {
       try {
         const items2 = await navigator.clipboard.read();
         for (const it of items2) if (it.types.includes('text/html')) { const h = await (await it.getType('text/html')).text(); if (hasMathType(h) && !/data-pm-slice/.test(h)) pasteMathType(editor.view, h, ''); else editor.view.pasteHTML(h); return; }
+        for (const it of items2) {
+          const imgType = it.types.find(tp => tp.startsWith('image/'));
+          if (imgType) { const blob = await it.getType(imgType); await insertImageFile(new File([blob], 'paste.png', { type: imgType })); return; }
+        }
         const tx = await navigator.clipboard.readText(); editor.view.pasteText(tx);
       } catch (err) { try { editor.view.pasteText(await navigator.clipboard.readText()); } catch (e2) { toast('A beillesztéshez használd a Ctrl/⌘+V-t.'); } }
     }, 'Ctrl/⌘+V');
@@ -92,18 +96,35 @@ document.addEventListener('contextmenu', e => {
   const t = e.target.nodeType === 1 ? e.target : e.target.parentElement;
   if (t && t.closest('input, textarea, select')) return;                    // text boxes keep the system's copy / paste menu
   e.preventDefault();                                                       // never the web view's own (browser) menu
-  if (!t || !t.closest('#editorHost')) return;                              // panels, top bar: no menu
-  if (t.closest('.spell-err')) return;                                      // misspelled word: the spelling popup
-  // a right-click outside the selection moves the cursor there first
-  const hit = editor.view.posAtCoords({ left: e.clientX, top: e.clientY }), sel = editor.state.selection;
-  if (hit && !t.closest('.imgw,.math') && !(hfEd && hfEd.view.dom.contains(t)) && (sel.empty || hit.pos < sel.from || hit.pos > sel.to)) editor.commands.setTextSelection(hit.pos);
-  const items = ctxItems(e); ctxActions = items;
+  const inHf = !!(hfEd && t && t.closest('.hf.editing'));
+  if (!t || (!t.closest('#editorHost') && !inHf)) return;                   // panels, top bar: no menu
+  if (!inHf && t.closest('.spell-err')) return;                             // misspelled word: the spelling popup
+  let items;
+  if (inHf) {
+    const ed = hfEd, hasSel = !ed.state.selection.empty;
+    items = [
+      { label: 'Kivágás', fn: () => { ed.view.focus(); document.execCommand('cut'); }, hint: 'Ctrl/⌘+X', on: hasSel },
+      { label: 'Másolás', fn: () => { ed.view.focus(); document.execCommand('copy'); }, hint: 'Ctrl/⌘+C', on: hasSel },
+      { label: 'Beillesztés', fn: async () => { ed.view.focus(); try { ed.view.pasteText(await navigator.clipboard.readText()); } catch (err) { toast('A beillesztéshez használd a Ctrl/⌘+V-t.'); } }, hint: 'Ctrl/⌘+V', on: true },
+      { label: 'Mindent kijelöl', fn: () => { ed.view.focus(); ed.commands.selectAll(); }, hint: 'Ctrl/⌘+A', on: true },
+      { label: 'Nem törő szóköz', fn: () => ed.chain().focus().insertContent('\u00a0').run(), hint: 'Ctrl/⌘+Shift+Szóköz', on: true },
+      { sep: true },
+      { label: 'Formázás törlése', fn: () => COMMANDS.clearFormat(), hint: '', on: true }
+    ];
+  } else {
+    // a right-click outside the selection moves the cursor there first
+    const hit = editor.view.posAtCoords({ left: e.clientX, top: e.clientY }), sel = editor.state.selection;
+    if (hit && !t.closest('.imgw,.math') && (sel.empty || hit.pos < sel.from || hit.pos > sel.to)) editor.commands.setTextSelection(hit.pos);
+    items = ctxItems(e);
+  }
+  ctxActions = items;
   const m = $('#ctxMenu');
   m.innerHTML = items.map((it, i) => it.sep ? (it.title ? `<div class="psep"></div><div class="ctitle">${it.title}</div>` : '<div class="psep"></div>') : `<button class="pitem" role="menuitem" data-ci="${i}"${it.on ? '' : ' disabled'}><span class="cico">${svg(ctxIcon(it.label))}</span><span class="clbl">${it.label}</span><span class="phint">${it.hint || ''}</span></button>`).join('').replace(/^<div class="psep"><\/div>/, '');
   closePops();
   m.hidden = false;
   const W = m.offsetWidth, H = m.offsetHeight;
-  m.style.left = Math.min(e.clientX, innerWidth - W - 6) + 'px'; m.style.top = Math.min(e.clientY, innerHeight - H - 6) + 'px';
+  m.style.left = Math.max(6, Math.min(e.clientX, innerWidth - W - 6)) + 'px';
+  m.style.top = Math.max(6, Math.min(e.clientY, innerHeight - H - 6)) + 'px';
   openPop = m; openAnchor = null;
 }, true);
 $('#ctxMenu').addEventListener('mousedown', e => e.preventDefault());       // the selection stays
@@ -123,7 +144,9 @@ function applyPainter() {
   for (const m of painter.marks) tr.addMark(from, to, m);
   st.doc.nodesBetween(from, to, (n, pos) => {
     if (n.type.name === 'paragraph' || n.type.name === 'heading') {
-      if (painter.heading && n.type.name === 'paragraph') tr.setNodeMarkup(pos, st.schema.nodes.heading, { ...n.attrs, ...painter.para, level: painter.heading });
+      const $pos = st.doc.resolve(pos);
+      const isListFirstPara = $pos.parent.type.name === 'listItem' && $pos.index() === 0;
+      if (painter.heading && n.type.name === 'paragraph' && !isListFirstPara) tr.setNodeMarkup(pos, st.schema.nodes.heading, { ...n.attrs, ...painter.para, level: painter.heading });
       else if (!painter.heading && n.type.name === 'heading') tr.setNodeMarkup(pos, st.schema.nodes.paragraph, { ...n.attrs, ...painter.para });
       else tr.setNodeMarkup(pos, undefined, { ...n.attrs, ...painter.para, ...(n.type.name === 'heading' ? { level: painter.heading || n.attrs.level } : {}) });
       return false;
@@ -137,6 +160,6 @@ function applyPainter() {
   }
   painter = null; document.body.classList.remove('painting'); updateToolbar();
 }
-editor.view.dom.addEventListener('mouseup', () => { if (painter) setTimeout(applyPainter, 0); });
+document.addEventListener('mouseup', () => { if (painter) setTimeout(applyPainter, 0); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && painter) { painter = null; document.body.classList.remove('painting'); updateToolbar(); } });
 

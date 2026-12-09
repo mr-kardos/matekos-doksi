@@ -74,6 +74,7 @@ export function setPinSpacers(view, specs) {
   view.dispatch(view.state.tr.setMeta(pinKey, DecorationSet.create(view.state.doc, decos)).setMeta('addToHistory', false));
 }
 
+let imgMoveSeq = 0;
 const imgStyle = a => {
   const st = [];
   if (a.width) st.push(`width:${a.width}px`);
@@ -174,12 +175,12 @@ export const KvImage = Node.create({
           const col = view().dom.clientWidth || 600;
           const w = Math.round(Math.min(img.naturalWidth, col * 0.45));
           const pos = getPos();
-          if (typeof pos === 'number') view().dispatch(view().state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, width: w }).setMeta('addToHistory', false));
+          if (typeof pos === 'number') view().dispatch(view().state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, width: w }).setMeta('addToHistory', false).setMeta('kvInternal', true));
         }
         view().dom.dispatchEvent(new CustomEvent('kv-relayout', { bubbles: true }));
       });
       const setAttrs = attrs => { const pos = getPos(); if (typeof pos === 'number') view().dispatch(view().state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, ...attrs })); };
-      const reselect = () => { const p = getPos(); if (typeof p === 'number') view().dispatch(view().state.tr.setSelection(NodeSelection.create(view().state.doc, p))); };
+      const reselect = () => { const p = getPos(); if (typeof p === 'number') { view().dispatch(view().state.tr.setSelection(NodeSelection.create(view().state.doc, p))); if (!view().hasFocus()) view().dom.focus({ preventScroll: true }); } };
       // corner handles: resize (keeps proportions); the opposite corner stays where it is, and a free picture
       // never grows beyond the page margins
       const resize = (e, h, size) => {
@@ -200,6 +201,7 @@ export const KvImage = Node.create({
         const mv = ev => {
           w = Math.max(16, Math.min(maxW, startW + sign * (ev.clientX - sx) / scale)); if (bx) w = Math.floor(w);
           dom.style.width = Math.round(w) + 'px';
+          if (cur.attrs.crop || cur.attrs.radius) applyCrop(cur.attrs.crop, w);
           if (bx) {                           // keep the fixed corner in place while dragging
             const hNew = w * ratio;
             const left = east ? fixL : fixR - w * scale, top = south ? fixT : fixB - hNew * scale;
@@ -254,7 +256,7 @@ export const KvImage = Node.create({
           let gx = ev.clientX - ox, gy = ev.clientY - oy;
           if (wrapped && ext.options.pageBox) {
             const bx = ext.options.pageBox(ev.clientY);
-            if (bx) { gx = Math.min(Math.max(gx, bx.left), bx.right - r0.width); gy = Math.min(Math.max(gy, bx.top), bx.bottom - r0.height); }
+            if (bx) { gx = Math.min(Math.max(gx, bx.left), Math.max(bx.left, bx.right - r0.width)); gy = Math.min(Math.max(gy, bx.top), Math.max(bx.top, bx.bottom - r0.height)); }
           }
           ghost.style.left = gx + 'px'; ghost.style.top = gy + 'px';
           if (ind) {
@@ -296,13 +298,17 @@ export const KvImage = Node.create({
               if (!v.hasFocus()) v.dom.focus({ preventScroll: true });
               // the text flows anew once the picture has left its old place (the lines it pushed aside close up), so its
               // paragraph – and the picture with it – may move: correct the offset until it sits where it was let go
-              const atPos = trp.selection.from, wantOff = gr.top - v.dom.getBoundingClientRect().top;
+              const atPos = trp.selection.from, wantOff = gr.top - v.dom.getBoundingClientRect().top, mySeq = ++imgMoveSeq;
+              let expectedNode = v.state.doc.nodeAt(atPos);
               const settle = tries => {
-                const n = v.state.doc.nodeAt(atPos); if (!n || n.type.name !== 'image' || !n.attrs.pin) return;
+                if (mySeq !== imgMoveSeq) return;
+                const n = v.state.doc.nodeAt(atPos); if (!n || n !== expectedNode || n.type.name !== 'image' || !n.attrs.pin) return;
                 const nd = v.nodeDOM(atPos); if (!nd || !nd.isConnected) return;
                 const sc2 = ext.options.getScale() || 1, err = (v.dom.getBoundingClientRect().top + wantOff - nd.getBoundingClientRect().top) / sc2;
                 if (Math.abs(err) <= 0.5) return;
-                v.dispatch(v.state.tr.setNodeMarkup(atPos, undefined, { ...n.attrs, py: Math.round(((n.attrs.py || 0) + err) * 10) / 10 }).setMeta('addToHistory', false));
+                const t2 = v.state.tr.setNodeMarkup(atPos, undefined, { ...n.attrs, py: Math.round(((n.attrs.py || 0) + err) * 10) / 10 }).setMeta('addToHistory', false);
+                v.dispatch(t2);
+                expectedNode = v.state.doc.nodeAt(atPos);
                 if (tries > 0) requestAnimationFrame(() => requestAnimationFrame(() => settle(tries - 1)));
               };
               requestAnimationFrame(() => requestAnimationFrame(() => settle(3)));
@@ -353,11 +359,12 @@ export const KvImage = Node.create({
           if (!v.hasFocus()) v.dom.focus({ preventScroll: true });
           if (wrapped) {
             // measure where it really is and correct the offsets until it sits exactly where it was released
-            const want = { left: gr.left, top: gr.top };
-            let curPos = at;                                    // the moved picture is a new node with a new view
+            const want = { left: gr.left, top: gr.top }, mySeq = ++imgMoveSeq;
+            let curPos = at, expectedNode = v.state.doc.nodeAt(at);                                    // the moved picture is a new node with a new view
             const fix = tries => {
+              if (mySeq !== imgMoveSeq) return;
               const p = curPos;
-              const n = v.state.doc.nodeAt(p); if (!n || n.type.name !== 'image') return;
+              const n = v.state.doc.nodeAt(p); if (!n || n !== expectedNode || n.type.name !== 'image') return;
               const nd = v.nodeDOM(p); if (!nd || !nd.isConnected) return;
               const r = nd.getBoundingClientRect(), sc = ext.options.getScale() || 1;
               const dyErr = (want.top - r.top) / sc, dxErr = (n.attrs.wrap === 'wl' ? want.left - r.left : r.left - want.left) / sc;
@@ -371,12 +378,12 @@ export const KvImage = Node.create({
                   if (hit && hit.pos < p && v.state.doc.resolve(hit.pos).parent.isTextblock && tries > 0) {
                     const t2 = v.state.tr.delete(p, p + n.nodeSize), at2 = t2.mapping.map(hit.pos);
                     t2.insert(at2, n.type.create({ ...a2, dy: 0 })); t2.setSelection(NodeSelection.create(t2.doc, at2)); t2.setMeta('addToHistory', false);
-                    v.dispatch(t2); curPos = at2; requestAnimationFrame(() => fix(tries - 1)); return;
+                    v.dispatch(t2); curPos = at2; expectedNode = v.state.doc.nodeAt(at2); requestAnimationFrame(() => fix(tries - 1)); return;
                   }
                   a2.dy = 0;
                 }
               }
-              if (a2.dx !== n.attrs.dx || a2.dy !== n.attrs.dy) { v.dispatch(v.state.tr.setNodeMarkup(p, undefined, a2).setMeta('addToHistory', false)); if (tries > 0) requestAnimationFrame(() => fix(tries - 1)); }
+              if (a2.dx !== n.attrs.dx || a2.dy !== n.attrs.dy) { v.dispatch(v.state.tr.setNodeMarkup(p, undefined, a2).setMeta('addToHistory', false)); expectedNode = v.state.doc.nodeAt(p); if (tries > 0) requestAnimationFrame(() => fix(tries - 1)); }
             };
             requestAnimationFrame(() => requestAnimationFrame(() => fix(4)));
             setTimeout(() => fix(2), 450);                    // once more after the pages have been laid out again
@@ -396,8 +403,9 @@ export const KvImage = Node.create({
       // used by the selection frame (drawn outside the text so it can never move anything)
       // a click selects the picture; it can be moved by dragging only once it is selected (then its frame takes the drag)
       img.addEventListener('pointerdown', e => {
-        if (e.button !== 0 || e.detail > 1) return;
+        if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
+        if (e.detail > 1) return;
         if (selected) move(e); else reselect();
       });
       dom._kv = {
@@ -437,28 +445,43 @@ export const KvImage = Node.create({
         },
         uncrop: () => {
           const c = cur.attrs.crop; if (!c) return;
-          const fw = (cur.attrs.width || 0) / (1 - c.l - c.r), fh = fw * (img.naturalHeight || 1) / (img.naturalWidth || 1);
-          const extra = cur.attrs.pin ? { px: Math.max(0, (cur.attrs.px || 0) - c.l * fw), py: (cur.attrs.py || 0) - c.t * fh } : {};
+          const denom = Math.max(0.05, 1 - c.l - c.r);
+          const colW = view().dom.clientWidth || 0;
+          const rawFw = (cur.attrs.width || 0) / denom;
+          const fw = colW > 0 ? Math.min(rawFw, colW) : rawFw;
+          const fh = fw * (img.naturalHeight || 1) / (img.naturalWidth || 1);
+          const extra = cur.attrs.pin ? { px: Math.max(0, (cur.attrs.px || 0) - c.l * fw), py: cur.attrs.rel ? (cur.attrs.py || 0) - c.t * fh : Math.max(0, (cur.attrs.py || 0) - c.t * fh) } : {};
           setAttrs({ crop: null, width: Math.round(fw), ...extra }); reselect();
         },
         setRadius: v => { setAttrs({ radius: v }); reselect(); },
+        previewRadius: v => {
+          const rad = Math.min(50, Math.max(0, v || 0));
+          const w = cur.attrs.width || dom.offsetWidth;
+          if (rad && w && img.naturalWidth) {
+            const cc = cur.attrs.crop || { l: 0, t: 0, r: 0, b: 0 }, fw0 = w / Math.max(0.05, 1 - cc.l - cc.r), h0 = fw0 * img.naturalHeight / img.naturalWidth * Math.max(0.05, 1 - cc.t - cc.b);
+            dom.style.borderRadius = Math.min(w, h0) * rad / 100 + 'px';
+          } else dom.style.borderRadius = rad ? rad + '%' : '';
+          dom.classList.toggle('rounded', !!rad);
+        },
         setOpacity: v => { setAttrs({ opacity: Math.min(1, Math.max(0.05, v)) }); reselect(); },
         replace: url => { setAttrs({ src: url }); reselect(); },
         makeRel: () => {
-          if (!cur.attrs.pin || cur.attrs.rel) return;
+          if (!cur.attrs.pin || cur.attrs.rel) return false;
           const host = dom.parentElement && dom.parentElement.closest('p,h1,h2,h3'), pos = getPos();
-          if (!host || typeof pos !== 'number') return;
+          if (!host || typeof pos !== 'number') return false;
           const sc = ext.options.getScale() || 1, r = dom.getBoundingClientRect(), ht = host.getBoundingClientRect().top;
-          view().dispatch(view().state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, rel: true, py: Math.round((r.top - ht) / sc * 10) / 10 }).setMeta('addToHistory', false));
+          view().dispatch(view().state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, rel: true, py: Math.round((r.top - ht) / sc * 10) / 10 }).setMeta('addToHistory', false).setMeta('kvInternal', true));
+          return true;
         },
         pinHere: () => {
-          if (cur.attrs.pin || !(cur.attrs.wrap === 'wl' || cur.attrs.wrap === 'wr' || cur.attrs.wrap === 'over' || cur.attrs.wrap === 'under') || !ext.options.pageBox) return;
-          const r = dom.getBoundingClientRect(); if (!r.width) return;
+          if (cur.attrs.pin || !(cur.attrs.wrap === 'wl' || cur.attrs.wrap === 'wr' || cur.attrs.wrap === 'over' || cur.attrs.wrap === 'under') || !ext.options.pageBox) return false;
+          const r = dom.getBoundingClientRect(); if (!r.width) return false;
           const bx = ext.options.pageBox(r.top + 1), sc = ext.options.getScale() || 1, pos = getPos();
-          if (!bx || typeof pos !== 'number') return;
+          if (!bx || typeof pos !== 'number') return false;
           const px = Math.min(Math.max(0, (r.left - bx.left) / sc), Math.max(0, (bx.right - bx.left - r.width) / sc));
           const py = Math.min(Math.max(0, (r.top - bx.top) / sc), Math.max(0, (bx.bottom - bx.top - r.height) / sc));
-          view().dispatch(view().state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, dx: 0, dy: 0, pin: true, pg: bx.page, px: Math.round(px * 10) / 10, py: Math.round(py * 10) / 10 }).setMeta('addToHistory', false));
+          view().dispatch(view().state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, dx: 0, dy: 0, pin: true, pg: bx.page, px: Math.round(px * 10) / 10, py: Math.round(py * 10) / 10 }).setMeta('addToHistory', false).setMeta('kvInternal', true));
+          return true;
         },
         setWrap: w => {
           // text wrapping: the picture is placed freely at its present place on the page (left / right edge of the text)

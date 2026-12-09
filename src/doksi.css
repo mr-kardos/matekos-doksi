@@ -95,7 +95,7 @@ body{ --lw:176px; --rw:320px; }
 .main.noprops .panelopen{ display:inline-flex !important; }
 .panelopen svg{ width:18px; height:18px; }
 /* the table toolbar floats over the workspace only (never over the side panels) */
-.ctxbar{ left:calc(var(--lw, 176px) + 6px); right:calc(var(--rw, 320px) + 6px); border-left:1px solid var(--line); border-right:1px solid var(--line); }
+.ctxbar{ left:calc(min(var(--lw, 176px), 24vw) + 6px); right:calc(min(var(--rw, 320px), 40vw) + 6px); border-left:1px solid var(--line); border-right:1px solid var(--line); }
 body.noprops-on .ctxbar{ right:58px; }
 .ctxbar .ctxlabel{ margin-right:14px; }
 
@@ -288,7 +288,7 @@ span.tab{ display:inline-block; height:1px; white-space:pre; }
 #pagesNav .lhead{ display:flex; align-items:center; justify-content:space-between; gap:4px; height:42px; box-sizing:border-box; padding:6px 8px 2px 8px; }
 #pagesNav .lhead b{ font-size:13px; }
 #pagesNav .lhead .tb{ min-width:30px; height:30px; } #pagesNav .lhead .tb svg{ width:17px; height:17px; }
-.main.nopages{ grid-template-columns:0 0 1fr 6px var(--rw,320px); }
+.main.nopages{ grid-template-columns:0 0 1fr 6px min(var(--rw,320px), 40vw); }
 .main.nopages.noprops{ grid-template-columns:0 0 1fr 0 0; }
 .main.nopages #pagesNav, .main.nopages .lsplit{ visibility:hidden; overflow:hidden; pointer-events:none; min-width:0; }
 .panelopenL{ position:absolute; left:12px; top:10px; z-index:8; display:none !important; background:var(--chrome-2); border:1px solid var(--line); box-shadow:var(--shadow); }
@@ -430,10 +430,11 @@ span.tab[data-leader="line"]{ height:0; vertical-align:.2em; border-bottom:.8px 
 .libsw{ position:relative; display:block; width:100%; aspect-ratio:1/1; }
 .libsw .sw{ position:absolute; inset:0; width:100% !important; height:100% !important; margin:0; display:block; }
 /* find and replace */
-#popFind{ width:280px; }
+#popFind{ width:300px; }
 #popFind .frow{ margin:0 0 6px; }
 #popFind input[type=text]{ width:100%; height:30px; border:1px solid var(--line); border-radius:6px; background:var(--chrome-2); color:var(--ink); padding:0 8px; }
-#popFind .fbtns{ display:flex; gap:6px; margin-top:8px; } #popFind .fbtns .btn{ flex:1; }
+#popFind .fbtns{ display:flex; gap:5px; margin-top:8px; } #popFind .fbtns .btn{ flex:1; padding:0 8px; }
+#popFind #findPrev{ flex:none; padding:0 9px; }
 
 /* find: every match highlighted, the current one stronger */
 .ProseMirror .find-hit{ background:rgba(255,213,0,.55); border-radius:2px; box-shadow:0 0 0 1px rgba(200,150,0,.6); }
@@ -441,7 +442,16 @@ span.tab[data-leader="line"]{ height:0; vertical-align:.2em; border-bottom:.8px 
 
 /* spell check: red wavy underline (a decoration, never printed) */
 .ProseMirror .spell-err{ text-decoration:underline wavy #e53935; text-decoration-skip-ink:none; text-underline-offset:3px; text-decoration-thickness:1.2px; }
-#popSpell{ width:240px; }
+#popSpell{ width:240px; max-height:calc(100vh - 16px); overflow-y:auto; }
+#popSpellTools{ width:240px; }
+#popSpellTools .fbtns{ display:flex; gap:6px; } #popSpellTools .fbtns .btn{ flex:1; }
+.dict-card{ width:min(420px, calc(100vw - 32px)); max-height:calc(100vh - 48px); display:flex; flex-direction:column; }
+.dictadd{ display:flex; gap:6px; margin:8px 0; }
+.dictadd input{ flex:1; min-width:0; height:30px; border:1px solid var(--line); border-radius:6px; background:var(--chrome); color:var(--ink); padding:0 8px; font-size:13px; }
+.dictlist{ flex:1 1 auto; min-height:80px; max-height:300px; overflow-y:auto; border:1px solid var(--line); border-radius:8px; padding:4px 6px; background:var(--chrome); }
+.dictrow{ display:flex; align-items:center; justify-content:space-between; gap:6px; padding:3px 6px; border-bottom:1px solid var(--line); font-size:13px; }
+.dictrow:last-child{ border-bottom:0; }
+.dictrow .tb.mini{ min-width:24px; width:24px; height:24px; padding:0; font-size:15px; }
 
 /* selection behind formulas: as high as the formula itself (also tall ones such as fractions) */
 .ProseMirror .math.in-sel, .ProseMirror .math.ProseMirror-selectednode{ background:none !important; }
@@ -619,7 +629,7 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 #popStats .srow:last-child{ border-bottom:0; }
 #popStats .srow b{ font-variant-numeric:tabular-nums; }
 /* the app's own right-click menu */
-.ctxmenu{ width:250px; padding:5px; }
+.ctxmenu{ width:250px; padding:5px; max-height:calc(100vh - 12px); overflow-y:auto; }
 .ctxmenu .pitem{ display:flex; justify-content:space-between; gap:10px; }
 .ctxmenu .pitem .phint{ margin:0 !important; }
 .ctxmenu .pitem[disabled]{ opacity:.4; pointer-events:none; }
@@ -747,8 +757,6 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 #popTabs .tabrow.tpl > span{ color:var(--ink-2); }
 /* pictures wrapped by the text (left / right): the text also keeps clear of their captions */
 .imgw.wl, .imgw.wr{ margin-top:calc(.2em + var(--capT, 0px)); margin-bottom:calc(var(--img-gap, 4mm) + var(--capB, 0px)); }
-/* a narrow left panel: its buttons stand under each other */
-}
 
 /* list symbols (as in Matekos Prezi): the symbol stands in the room before the text; the room grows with the list's
    widest symbol (big letters, "10."), so a symbol never covers the text */
@@ -811,3 +819,25 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 /* a narrow left panel: the switch drops its icon (only its width changes – nothing moves up or down) */
 #pagesNav{ container-type:inline-size; container-name:pnav; }
 @container pnav (max-width: 160px){ #pagesNav .navtoggle .navico{ display:none; } }
+
+/* header/footer margin overflow warning badge (shown while editing) */
+.hf-warn{ position:absolute; right:-4px; white-space:nowrap; font:600 11px var(--ui); color:#fff; background:#c0392b; padding:2px 7px; border-radius:4px; pointer-events:none; box-shadow:0 1px 4px rgba(0,0,0,.25); }
+.hf.hdr .hf-warn{ top:calc(100% + 8px); }
+.hf.ftr .hf-warn{ bottom:calc(100% + 8px); }
+
+/* comments: editing, per-reply actions, and orphan-comment indicator / cleanup */
+.cmtcard .creply-head{ display:flex; align-items:center; gap:4px; }
+.cmtcard .creply-head .cdate{ flex:1; min-width:0; }
+.cmtcard .creply .tb.mini{ width:22px; min-width:22px; height:22px; padding:0; display:inline-grid; place-items:center; opacity:.7; }
+.cmtcard .creply .tb.mini:hover{ opacity:1; }
+.cmtcard .creply .tb.mini svg{ width:13px; height:13px; }
+.cmtcard .cmt-edit{ width:100%; margin:6px 0 4px; resize:vertical; border:1px solid var(--accent); border-radius:6px; background:var(--chrome); color:var(--ink); padding:6px 8px; font:13px/1.4 var(--ui); box-sizing:border-box; }
+.cmtcard .cmt-edit-row{ display:flex; justify-content:flex-end; gap:6px; margin-bottom:6px; }
+.cmtcard.lost{ border-left-color:#c0392b; border-left-style:dashed; }
+.cmt-orphan{ display:inline-flex; align-items:center; gap:4px; margin:2px 0 4px; padding:2px 6px; border-radius:5px; font:600 11px/1.3 var(--ui); color:#c0392b; background:rgba(192,57,43,.12); }
+.cmt-orphan-bar{ display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; margin-bottom:8px; border:1px dashed #c0392b; border-radius:8px; background:rgba(192,57,43,.08); font-size:12px; color:var(--ink); }
+.cmt-orphan-bar .btn.mini{ flex:none; }
+
+/* home screen: 3-button layout with Word (.docx) import */
+.home-card{ max-width:720px; }
+.home-btns{ flex-wrap:wrap; }
