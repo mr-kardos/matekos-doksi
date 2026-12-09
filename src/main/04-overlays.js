@@ -3,10 +3,10 @@
 /* (they sit above the page, so they can never move any text)          */
 /* ------------------------------------------------------------------ */
 function updateOverlays(mode) {
-  if (mode === 'moving') { imgMoving = true; $('#imgFrame').hidden = true; return; }
+  if (mode === 'moving') { imgMoving = true; $('#imgFrame').hidden = true; drawPicAnchors(); return; }
   imgMoving = false;
   if (ovRaf) return;
-  ovRaf = requestAnimationFrame(() => { ovRaf = 0; drawImgFrame(); drawTableHandles(); drawMathCaret(); });
+  ovRaf = requestAnimationFrame(() => { ovRaf = 0; drawImgFrame(); drawPicAnchors(); drawTableHandles(); drawMathCaret(); });
 }
 // visible text cursor right before / after a formula (browsers often hide it there)
 function drawMathCaret() {
@@ -17,7 +17,12 @@ function drawMathCaret() {
   try {
     const k = v.coordsAtPos(sel.from, $p.nodeAfter && $p.nodeAfter.type.name === 'math' ? 1 : -1);
     const sr = stack.getBoundingClientRect();
-    Object.assign(c.style, { left: (k.left - sr.left) / scale + 'px', top: (k.top - sr.top) / scale + 'px', height: (k.bottom - k.top) / scale + 'px', borderLeftWidth: 1.5 / scale + 'px' });
+    const blk = $p.depth ? v.nodeDOM($p.before()) : null;
+    const fs = blk && blk.nodeType === 1 ? (parseFloat(getComputedStyle(blk).fontSize) || 16) : 16;
+    const rawH = (k.bottom - k.top) / scale;
+    const h = Math.min(rawH, fs * 1.2);
+    const midY = ((k.top + k.bottom) / 2 - sr.top) / scale;
+    Object.assign(c.style, { left: (k.left - sr.left) / scale + 'px', top: (midY - h / 2) + 'px', height: h + 'px', borderLeftWidth: 1.5 / scale + 'px' });
     c.hidden = false;
   } catch (e) { c.hidden = true; }
 }
@@ -35,6 +40,88 @@ function drawImgFrame() {
   Object.assign(f.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
   f.hidden = false;
 }
+/* MS Word-style anchor icon in the left margin next to the paragraph where a pinned/wrapped picture is anchored */
+const ANCHOR_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="3.5" r="1.7"/><path d="M8 5.2V13.5M5.3 7.5h5.4M3 10.4c.8 2 2.8 3.1 5 3.1s4.2-1.1 5-3.1"/><path d="M2.4 11.2l.6-.8 1 .5M13.6 11.2l-.6-.8-1 .5"/></svg>';
+let picAnchorLayer = null, hoveredAnchorBlk = null;
+function ensurePicAnchorLayer() {
+  if (picAnchorLayer && picAnchorLayer.isConnected) return picAnchorLayer;
+  picAnchorLayer = document.createElement('div');
+  picAnchorLayer.id = 'picAnchors';
+  picAnchorLayer.setAttribute('aria-hidden', 'true');
+  stack.appendChild(picAnchorLayer);
+  picAnchorLayer.addEventListener('mousedown', e => {
+    const btn = e.target.closest('.pic-anchor[data-pos]'); if (!btn || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const pos = +btn.dataset.pos;
+    if (Number.isFinite(pos) && pos >= 0 && pos < editor.state.doc.content.size) {
+      const n = editor.state.doc.nodeAt(pos);
+      if (n && n.type.name === 'image') {
+        editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)));
+        if (!editor.view.hasFocus()) editor.view.dom.focus({ preventScroll: true });
+      }
+    }
+  });
+  return picAnchorLayer;
+}
+function isWrappedOrPinnedImage(n) {
+  return n && n.type.name === 'image' && !!(n.attrs.pin || n.attrs.wrap === 'wl' || n.attrs.wrap === 'wr' || n.attrs.wrap === 'over' || n.attrs.wrap === 'under');
+}
+function drawPicAnchors() {
+  const layer = ensurePicAnchorLayer();
+  const inv = 1 / (scale || 1);
+  layer.style.setProperty('--inv', inv);
+  const v = editor.view, st = editor.state, sel = st.selection;
+  const byHost = new Map();
+  const addHost = (host, pos, stateKind) => {
+    if (!host || !host.isConnected) return;
+    let entry = byHost.get(host);
+    if (!entry) { entry = { host, firstPos: pos, count: 0, on: false, inSel: false }; byHost.set(host, entry); }
+    entry.count++;
+    if (stateKind === 'on') { entry.on = true; entry.firstPos = pos; }
+    else if (stateKind === 'inSel') { entry.inSel = true; entry.firstPos = pos; }
+  };
+  const activeBlockFrom = sel.$from.depth ? v.nodeDOM(sel.$from.before()) : null;
+  const activeBlockTo = sel.$to.depth ? v.nodeDOM(sel.$to.before()) : null;
+  st.doc.descendants((n, pos) => {
+    if (!isWrappedOrPinnedImage(n)) return;
+    const d = v.nodeDOM(pos);
+    const host = d && d.parentElement && d.parentElement.closest('p,h1,h2,h3');
+    if (!host || host.closest('td,th,.pinned')) return;
+    const isNodeSel = sel instanceof NodeSelection && sel.from === pos;
+    const isInTextSel = !sel.empty && !(sel instanceof NodeSelection) && sel.from <= pos && pos < sel.to;
+    const isHostActive = host === activeBlockFrom || host === activeBlockTo || host === hoveredAnchorBlk;
+    if (isNodeSel) addHost(host, pos, 'on');
+    else if (isInTextSel) addHost(host, pos, 'inSel');
+    else if (isHostActive) addHost(host, pos, 'show');
+  });
+  if (!byHost.size) { if (layer.innerHTML) layer.innerHTML = ''; layer._key = ''; return; }
+  const g = geometry(tpl);
+  const edLeft = toStack(v.dom.getBoundingClientRect()).x;
+  let html = '';
+  for (const entry of byHost.values()) {
+    const hr = toStack(entry.host.getBoundingClientRect());
+    const padT = parseFloat(getComputedStyle(entry.host).paddingTop) || 0;
+    const y = hr.y + padT;
+    const pg = Math.max(0, Math.min(pageCount - 1, Math.floor(y / g.P)));
+    const x = Math.max(g.sheetX(pg) + 4 * inv, edLeft - 24 * inv);
+    const cls = 'pic-anchor' + (entry.inSel ? ' in-sel' : entry.on ? ' on' : '');
+    const tip = entry.count > 1
+      ? `${entry.count} kép horgonya – a bekezdés törlése a képeket is törli (kattints a kijelöléshez)`
+      : 'Kép horgonya – a kép ehhez a bekezdéshez tartozik (kattints a kijelöléshez)';
+    html += `<button type="button" class="${cls}" data-pos="${entry.firstPos}" title="${tip}" style="left:${x}px;top:${y}px">${ANCHOR_SVG}${entry.count > 1 ? `<span class="pa-cnt">${entry.count}</span>` : ''}</button>`;
+  }
+  if (layer._key !== html) { layer.innerHTML = html; layer._key = html; }
+}
+editor.view.dom.addEventListener('pointerover', e => {
+  const t = e.target && (e.target.nodeType === 1 ? e.target : e.target.parentElement);
+  const img = t && t.closest && t.closest('.imgw.pinned,.imgw.wl,.imgw.wr');
+  const blk = img ? (img.parentElement && img.parentElement.closest('p,h1,h2,h3')) : (t && t.closest && t.closest('p,h1,h2,h3'));
+  const next = blk && blk.querySelector(':scope > .imgw.pinned, :scope > .imgw.wl, :scope > .imgw.wr') ? blk : null;
+  if (next !== hoveredAnchorBlk) { hoveredAnchorBlk = next; drawPicAnchors(); }
+});
+editor.view.dom.addEventListener('pointerleave', () => {
+  if (hoveredAnchorBlk) { hoveredAnchorBlk = null; drawPicAnchors(); }
+});
 $('#imgFrame').addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   e.preventDefault(); e.stopPropagation();

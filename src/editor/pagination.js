@@ -16,13 +16,14 @@ import { layoutTabs } from '../tabs.js';
 export const pgKey = new PluginKey('pagination');
 
 const SKIP_CLASSES = ['shy', 'pin-sp', 'pinned', 'tab', 'lm', 'pg-sp', 'pg-spb', 'ibar', 'isize', 'ih', 'fcaret', 'column-resize-handle'];
+const EPS = 1;                  // 1 CSS px tolerance for subpixel/zoom rounding at page boundaries
 
-function lineBoxes(dom, Y, LH) {
+function lineBoxes(dom, Y, LH, scale = 1, erTop = 0, mt = 0) {
   const groups = [];
   const range = document.createRange();
   const add = (r, isText) => {
-    if (r.height <= 0) return;
-    groups.push({ top: r.top, bottom: r.bottom, left: r.left, width: r.width, text: isText });
+    if (r.height <= 0 || r.width <= 0) return;
+    groups.push({ top: Y(r.top), bottom: Y(r.bottom), left: r.left, width: r.width, cy: (r.top + r.bottom) / 2, text: isText });
   };
   const walk = el => {
     for (let n = el.firstChild; n; n = n.nextSibling) {
@@ -49,24 +50,53 @@ function lineBoxes(dom, Y, LH) {
   walk(dom);
   groups.sort((a, b) => (a.top + a.bottom) - (b.top + b.bottom));
   const lines = [];
+  const mergeTol = Math.max(0.5, LH * 0.15);
   for (const r of groups) {
     const mid = (r.top + r.bottom) / 2;
     const L = lines.length ? lines[lines.length - 1] : null;
-    if (L && mid >= L.top - 0.5 && mid <= L.bottom + 0.5) {
+    if (L && mid >= L.top - mergeTol && mid <= L.bottom + mergeTol) {
       L.top = Math.min(L.top, r.top); L.bottom = Math.max(L.bottom, r.bottom);
-      if (r.width > 0) L.left = Math.min(L.left, r.left);
-      if (r.text) { L.tTop = Math.min(L.tTop, r.top); L.tH = Math.max(L.tH, r.bottom - r.top); }
+      L.left = Math.min(L.left, r.left);
+      if (r.text) { L.tTop = Math.min(L.tTop, r.top); L.tBot = Math.max(L.tBot, r.bottom); }
+      else { L.oTop = Math.min(L.oTop, r.top); L.oBot = Math.max(L.oBot, r.bottom); }
     } else {
-      lines.push({ top: r.top, bottom: r.bottom, left: r.width > 0 ? r.left : Infinity, tTop: r.text ? r.top : Infinity, tH: r.text ? r.bottom - r.top : 0 });
+      lines.push({
+        top: r.top, bottom: r.bottom, left: r.left, cy: r.cy,
+        tTop: r.text ? r.top : Infinity, tBot: r.text ? r.bottom : -Infinity,
+        oTop: r.text ? Infinity : r.top, oBot: r.text ? -Infinity : r.bottom
+      });
     }
   }
   return lines.map(L => {
-    const ttop = Number.isFinite(L.tTop) ? L.tTop : L.top;
-    const th = L.tH || (L.bottom - L.top);
-    let boxTop = ttop - Math.max(0, (LH - th) / 2);
-    boxTop = Math.min(boxTop, L.top);
-    const boxBottom = Math.max(boxTop + LH, L.bottom);
-    return { top: Y(boxTop), bottom: Y(boxBottom), cx: Number.isFinite(L.left) ? L.left : null, cy: (L.top + L.bottom) / 2 };
+    const hasText = Number.isFinite(L.tTop);
+    const hasObj = Number.isFinite(L.oTop);
+    let boxTop, boxBottom;
+    if (hasText) {
+      const th = L.tBot - L.tTop;
+      if (th <= LH) {
+        const halfLead = (LH - th) / 2;
+        boxTop = L.tTop - halfLead;
+        boxBottom = boxTop + LH;
+      } else if (th <= LH * 1.35) {
+        // Minor font ascender/descender overhang beyond line-height: the CSS line box is still LH tall,
+        // centered on the text box so descenders never inconsistently push the bottom line to the next page.
+        const mid = (L.tTop + L.tBot) / 2;
+        boxTop = mid - LH / 2;
+        boxBottom = mid + LH / 2;
+      } else {
+        boxTop = L.tTop;
+        boxBottom = L.tBot;
+      }
+      if (hasObj) {
+        boxTop = Math.min(boxTop, L.oTop);
+        boxBottom = Math.max(boxBottom, L.oBot);
+      }
+    } else {
+      boxTop = L.top;
+      boxBottom = Math.max(boxTop + LH, L.bottom);
+    }
+    const cy = erTop + ((boxTop + boxBottom) / 2 - mt) * scale;
+    return { top: boxTop, bottom: boxBottom, cx: Number.isFinite(L.left) ? L.left : null, cy };
   });
 }
 
@@ -137,11 +167,16 @@ export function measure(view, tpl, scale, startPos = 0) {
     const LH = cs.lineHeight === 'normal' ? fs * 1.2 : parseFloat(cs.lineHeight);
     const br = dom.getBoundingClientRect();
     const blockTop = Y(br.top);
-    let lines = lineBoxes(dom, Y, LH);
+    let lines = lineBoxes(dom, Y, LH, scale, er.top, g.mt);
     if (!lines.length) {
       const pt = parseFloat(cs.paddingTop) || 0;
       lines = [{ top: blockTop + pt, bottom: blockTop + pt + LH, cx: null, cy: null }];
     }
+    // clamp minor subpixel / descender overhang on the last line to the paragraph's actual content bottom
+    const padB = parseFloat(cs.paddingBottom) || 0;
+    const contentBot = Y(br.bottom) - padB;
+    const lastLine = lines[lines.length - 1];
+    if (lastLine.bottom > contentBot && lastLine.bottom - contentBot <= LH * 0.35) lastLine.bottom = contentBot;
     // floating pictures belong to the line they are anchored on
     for (const f of dom.querySelectorAll('.imgw.wl, .imgw.wr')) {
       const r = f.getBoundingClientRect(), fb = Y(r.bottom);
@@ -160,11 +195,11 @@ export function measure(view, tpl, scale, startPos = 0) {
       const L = lines[k];
       const t = L.top + shift, b = L.bottom + shift;
       const p = pageOf(t), cTop = g.contentTop(p), cBot = g.contentBottom(p);
-      const inHeaderZone = t < cTop - 0.5;
+      const inHeaderZone = t < cTop - EPS;
       // a line taller than a whole page (a big picture) cannot fit anywhere: it starts at the top of a page, so it
       // runs over as little as possible
-      const overflow = b > cBot + 0.5 && ((b - t) <= contentH || t > cTop + 1);
-      if ((inHeaderZone || overflow || t >= cBot - 0.5) && !pushedLines.has(k)) {
+      const overflow = b > cBot + EPS && ((b - t) <= contentH || t > cTop + EPS);
+      if ((inHeaderZone || overflow || t >= cBot - EPS) && !pushedLines.has(k)) {
         const blkAtTop = Math.abs((targetTop + shift) - g.contentTop(pageOf(targetTop + shift))) < 1.5;
         let kb = k;
         if (!inHeaderZone && lines.length > 1) {
@@ -182,7 +217,15 @@ export function measure(view, tpl, scale, startPos = 0) {
           const dest = inHeaderZone && kb === k ? g.contentTop(pk) : g.contentTop(pk + 1);
           const h = dest - tk;
           let lpos = null;
-          if (Lk.cx != null) { const hit = view.posAtCoords({ left: Lk.cx + 0.5 * scale, top: Lk.cy }); if (hit) lpos = hit.pos; }
+          if (Lk.cx != null) {
+            const hit = view.posAtCoords({ left: Lk.cx + 0.5 * scale, top: Lk.cy })
+              || view.posAtCoords({ left: Lk.cx + 2 * scale, top: Lk.cy });
+            if (hit) lpos = hit.pos;
+            if (lpos != null && (lpos <= pos || lpos >= pos + node.nodeSize - 1)) {
+              const hit2 = view.posAtCoords({ left: Lk.cx + 2 * scale, top: Lk.cy });
+              if (hit2 && hit2.pos > pos && hit2.pos < pos + node.nodeSize - 1) lpos = hit2.pos;
+            }
+          }
           if (h > 0.5 && lpos != null && lpos > pos && lpos < pos + node.nodeSize - 1) {
             inlineSpacer(lpos, h);
             if (node.attrs.shade) bands.push([Lk.top - blockTop + localShift, h]);

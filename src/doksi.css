@@ -557,8 +557,7 @@ body.painting .ProseMirror{ cursor:copy; }
 .cmtcard .ctop .tb.mini{ width:26px; min-width:26px; height:26px; padding:0; display:inline-grid; place-items:center; }
 .cmtcard .ctop .tb.mini svg{ width:15px; height:15px; }
 
-/* a paragraph whose first line runs beside a free picture / table: no first-line or hanging indent there */
-.ProseMirror .wrap-flat{ text-indent:0 !important; padding-left:0 !important; }
+/* a paragraph whose first line runs beside a free picture / table: indentation is preserved via wrap shift */
 
 /* spaces at the end of a line hang past the right margin (they never push a word to the next line) */
 .ProseMirror{ white-space:pre-wrap !important; }
@@ -841,3 +840,26 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 /* home screen: 3-button layout with Word (.docx) import */
 .home-card{ max-width:720px; }
 .home-btns{ flex-wrap:wrap; }
+
+/* symbol-adjacent spaces (src/editor/symbolSpacing.js): keep fallback to document font and zero inline box height
+   so typing Space never shifts line-box height or jumps lines below */
+.ProseMirror .msp-rel{ font-family:'Doksi Space rel', var(--doc-font); line-height:0; vertical-align:baseline; }
+.ProseMirror .msp-bin{ font-family:'Doksi Space bin', var(--doc-font); line-height:0; vertical-align:baseline; }
+.ProseMirror .msp-op{ font-family:'Doksi Space op', var(--doc-font); line-height:0; vertical-align:baseline; }
+
+/* picture included inside a text selection (signals that Delete/Backspace will also remove the picture) */
+.ProseMirror .imgw.pic-in-sel{ outline:2.5px solid #2f6fdb; outline-offset:2px; border-radius:2px; }
+.ProseMirror .imgw.pic-in-sel::after{ content:''; position:absolute; inset:0; background:var(--selbg, rgba(47,111,219,.28)); border-radius:inherit; pointer-events:none; z-index:2; }
+.tpage .imgw.pic-in-sel{ outline:none; }
+.tpage .imgw.pic-in-sel::after{ display:none; }
+
+/* MS Word-style anchor icon in the left margin next to a wrapped/pinned picture's anchor paragraph */
+#picAnchors{ --inv:1; position:absolute; left:0; top:0; z-index:7; pointer-events:none; }
+#picAnchors .pic-anchor{ position:absolute; width:calc(18px*var(--inv)); height:calc(18px*var(--inv)); padding:0; border:0; border-radius:calc(4px*var(--inv));
+  background:rgba(47,111,219,.10); color:#2f6fdb; display:grid; place-items:center; cursor:pointer; pointer-events:auto;
+  transition:background .12s, color .12s; }
+#picAnchors .pic-anchor:hover, #picAnchors .pic-anchor.on{ background:#2f6fdb; color:#fff; box-shadow:0 1px 4px rgba(47,111,219,.35); }
+#picAnchors .pic-anchor.in-sel{ background:#da291c; color:#fff; box-shadow:0 1px 4px rgba(218,41,28,.35); }
+#picAnchors .pic-anchor svg{ width:calc(13px*var(--inv)); height:calc(13px*var(--inv)); display:block; }
+#picAnchors .pic-anchor .pa-cnt{ position:absolute; right:calc(-4px*var(--inv)); bottom:calc(-4px*var(--inv)); min-width:calc(12px*var(--inv)); height:calc(12px*var(--inv));
+  padding:0 calc(2px*var(--inv)); border-radius:99px; background:#da291c; color:#fff; font:700 calc(8.5px*var(--inv))/calc(12px*var(--inv)) var(--ui); text-align:center; }

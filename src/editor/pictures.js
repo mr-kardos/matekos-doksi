@@ -61,6 +61,37 @@ export const Pins = Extension.create({
     })];
   }
 });
+/**
+ * Compute the rigid horizontal shift (in screen px) needed to keep all wrapped blocks clear of a
+ * pinned object while preserving every block's relative left, first-line, hanging, and list indentation.
+ *
+ * Each entry in `items`:
+ *   { cbL, cbR, ti, firstLine, markLeft }
+ *   - cbL / cbR: block content-box left / right (screen px)
+ *   - ti: computed text-indent (screen px; negative for hanging indent)
+ *   - firstLine: whether the block's first line is beside the object
+ *   - markLeft: horizontal extent of list marker(s) to the left of cbL when on firstLine (screen px)
+ *
+ * Returns the float width (in screen px) to place on `side` ('left' or 'right'), or 0.
+ */
+export function computeWrapShift(items, imgBound, textLeft) {
+  if (!items || !items.length) return 0;
+  if (textLeft) {
+    const outerR = Math.max(...items.map(it => it.cbR));
+    return Math.max(0, outerR - imgBound);
+  }
+  let outerL = Infinity;
+  for (const it of items) {
+    let visL = it.cbL;
+    if (it.firstLine) {
+      if (it.ti < 0) visL = Math.min(visL, it.cbL + it.ti);
+      if (it.markLeft > 0) visL = Math.min(visL, it.cbL - it.markLeft);
+    }
+    if (visL < outerL) outerL = visL;
+  }
+  return Number.isFinite(outerL) ? Math.max(0, imgBound - outerL) : 0;
+}
+
 /** specs: [{pos, side: 'left'|'right', w, h, dy, key}] -> invisible floats that keep the text clear */
 export function setPinSpacers(view, specs) {
   const decos = specs.map(sp => Decoration.widget(sp.pos, () => {
@@ -69,10 +100,9 @@ export function setPinSpacers(view, specs) {
     d.style.cssText = `float:${sp.side};clear:${sp.side};width:${sp.w}px;height:${sp.h}px;margin-top:${sp.dy}px;`;   // never beside another one
     return d;
   }, { side: sp.after ? 0 : -2, key: sp.key, ignoreSelection: true }));   // before / after a page-break spacer at the same place
-  // paragraphs whose first line is beside a free object: no first-line / hanging indent (the text starts at the object's margin)
-  for (const sp of specs) if (sp.flat != null) { const n = view.state.doc.nodeAt(sp.flat); if (n && n.isTextblock) decos.push(Decoration.node(sp.flat, sp.flat + n.nodeSize, { class: 'wrap-flat' })); }
   view.dispatch(view.state.tr.setMeta(pinKey, DecorationSet.create(view.state.doc, decos)).setMeta('addToHistory', false));
 }
+setPinSpacers.computeWrapShift = computeWrapShift;
 
 let imgMoveSeq = 0;
 const imgStyle = a => {
@@ -155,7 +185,8 @@ export const KvImage = Node.create({
         dom.style.height = fh * Math.max(0.05, 1 - c.t - c.b) + 'px';
       };
       const paint = () => {
-        dom.className = 'imgw ' + (cur.attrs.pin ? 'pinned' + (cur.attrs.wrap === 'over' ? ' over' : cur.attrs.wrap === 'under' ? ' under' : '') : (cur.attrs.wrap || 'wl')) + (selected ? ' ProseMirror-selectednode' : '');
+        const inSel = dom.classList.contains('pic-in-sel');
+        dom.className = 'imgw ' + (cur.attrs.pin ? 'pinned' + (cur.attrs.wrap === 'over' ? ' over' : cur.attrs.wrap === 'under' ? ' under' : '') : (cur.attrs.wrap || 'wl')) + (selected ? ' ProseMirror-selectednode' : '') + (inSel ? ' pic-in-sel' : '');
         if (cur.attrs.cmt) dom.dataset.cmt = cur.attrs.cmt; else delete dom.dataset.cmt;
         if (img.getAttribute('src') !== cur.attrs.src) img.src = cur.attrs.src;
         img.alt = cur.attrs.alt || '';
@@ -509,6 +540,24 @@ export const KvImage = Node.create({
         ignoreMutation: () => true
       };
     };
+  },
+  addProseMirrorPlugins() {
+    const type = this.type;
+    return [new Plugin({
+      props: {
+        decorations(state) {
+          const sel = state.selection;
+          if (sel.empty || sel instanceof NodeSelection) return null;
+          const decos = [];
+          state.doc.nodesBetween(sel.from, sel.to, (n, pos) => {
+            if (n.type === type && pos >= sel.from && pos < sel.to) {
+              decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'pic-in-sel' }));
+            }
+          });
+          return decos.length ? DecorationSet.create(state.doc, decos) : null;
+        }
+      }
+    })];
   },
   addCommands() {
     return { insertImage: attrs => ({ commands }) => commands.insertContent({ type: this.name, attrs }) };
