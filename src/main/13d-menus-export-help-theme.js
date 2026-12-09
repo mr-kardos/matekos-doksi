@@ -2,6 +2,7 @@
 $('#bSave').addEventListener('click', () => doSave(false));
 $('#fSaveAs').addEventListener('click', () => doSave(true));
 $('#fNew').addEventListener('click', newDocument);
+$('#fNewWin')?.addEventListener('click', async () => { closePops(); try { if (typeof openNewWindow === 'function') await openNewWindow(); } catch (e) { toast(errText(e)); } });
 $('#fOpen').addEventListener('click', doOpen);
 $('#fImport').addEventListener('click', doImportDocx);
 /* Markdown: import (a new, unsaved document in the selected template) and export – without pictures */
@@ -10,10 +11,11 @@ $('#fImportMd').addEventListener('click', async () => {
   if (dirty && editedNow && !await confirmBox('A nem mentett módosítások elvesznek. Importálsz egy Markdown-fájlt?', 'Importálás')) return;
   let picked; try { picked = await pickMarkdown(); } catch (e) { toast('A fájl nem nyitható meg: ' + errText(e)); return; }
   if (!picked) return;
-  if (dirty && !editedNow && await shelveDraft(autoValue())) toast('Az előző, nem mentett dokumentum megmaradt – a kezdőképernyőn állítható vissza.');
   try {
     const r = importMarkdown(picked.text);
-    setCurrentPath(null); customTpl = null; docComments = []; docToc = null;
+    if (dirty && !editedNow && await shelveDraft(autoValue())) toast('Az előző, nem mentett dokumentum megmaradt – a kezdőképernyőn állítható vissza.');
+    if (typeof discardHF === 'function') discardHF();
+    setCurrentPath(null); customTpl = null; docComments = []; docToc = null; docColors = []; refreshPickers();
     $('#docTitle').value = picked.name.replace(/\.(md|markdown|txt)$/i, '');
     editor.commands.setContent(r.doc, { emitUpdate: false });
     fillPanel(); applyTpl(true); resetTplHistory(); dirty = true; editedNow = true; sessionOpen = true; setStatus(); saveSoon(); showHome(false);
@@ -45,27 +47,60 @@ $('#expTex').addEventListener('click', async () => {
 });
 /* one formula as a picture: SVG (sharp at any size – Word, PowerPoint, Inkscape), PNG (anything), or copied as PNG */
 function formulaSVG(mathEl) {
-  const sv = mathEl && [...mathEl.querySelectorAll('svg')].find(s => !s.parentElement.closest('svg'));
-  if (!sv) return null;
-  const r = sv.getBoundingClientRect(), k = 1 / (scale || 1), wPx = r.width * k, hPx = r.height * k;
+  const svgs = mathEl ? [...mathEl.querySelectorAll('svg')].filter(s => !s.parentElement.closest('svg')) : [];
+  if (!svgs.length) return null;
+  const k = 1 / (scale || 1);
   const col = getComputedStyle(mathEl).color || '#000';
-  const cl = sv.cloneNode(true);
-  cl.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); cl.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-  cl.removeAttribute('style'); cl.setAttribute('width', (wPx * 0.75).toFixed(2) + 'pt'); cl.setAttribute('height', (hPx * 0.75).toFixed(2) + 'pt');
-  for (const e of [cl, ...cl.querySelectorAll('*')]) {
-    if (e.getAttribute('fill') === 'currentColor') e.setAttribute('fill', col);
-    if (e.getAttribute('stroke') === 'currentColor') e.setAttribute('stroke', col);
+  const prep = sv => {
+    const cl = sv.cloneNode(true);
+    cl.removeAttribute('style');
+    for (const e of [cl, ...cl.querySelectorAll('*')]) {
+      if (e.getAttribute('fill') === 'currentColor') e.setAttribute('fill', col);
+      const sk = e.getAttribute('stroke');
+      if (sk === 'currentColor') {
+        if (e.getAttribute('stroke-width') === '0') { e.setAttribute('stroke', 'none'); e.removeAttribute('stroke-width'); }
+        else e.setAttribute('stroke', col);
+      }
+    }
+    if (!cl.getAttribute('fill')) cl.setAttribute('fill', col);
+    return cl;
+  };
+  if (svgs.length === 1) {
+    const r = svgs[0].getBoundingClientRect(), wPx = r.width * k, hPx = r.height * k;
+    if (wPx <= 0 || hPx <= 0) return null;
+    const cl = prep(svgs[0]);
+    cl.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); cl.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+    cl.setAttribute('width', (wPx * 0.75).toFixed(2) + 'pt'); cl.setAttribute('height', (hPx * 0.75).toFixed(2) + 'pt');
+    return { svg: new XMLSerializer().serializeToString(cl), wPx, hPx };
   }
-  if (!cl.getAttribute('fill')) cl.setAttribute('fill', col);
-  return { svg: new XMLSerializer().serializeToString(cl), wPx, hPx };
+  // wrapped multi-line formula: combine every line's SVG vertically into one composite SVG
+  const parts = svgs.map(sv => { const r = sv.getBoundingClientRect(); return { sv, w: r.width * k, h: r.height * k }; }).filter(p => p.w > 0 && p.h > 0);
+  if (!parts.length) return null;
+  const gap = 4, wPx = Math.max(...parts.map(p => p.w));
+  let y = 0;
+  const root = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  root.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+  for (const p of parts) {
+    const cl = prep(p.sv);
+    cl.setAttribute('x', '0'); cl.setAttribute('y', y.toFixed(2));
+    cl.setAttribute('width', p.w.toFixed(2)); cl.setAttribute('height', p.h.toFixed(2));
+    root.appendChild(cl);
+    y += p.h + gap;
+  }
+  const hPx = Math.max(1, y - gap);
+  root.setAttribute('viewBox', `0 0 ${wPx.toFixed(2)} ${hPx.toFixed(2)}`);
+  root.setAttribute('width', (wPx * 0.75).toFixed(2) + 'pt');
+  root.setAttribute('height', (hPx * 0.75).toFixed(2) + 'pt');
+  return { svg: new XMLSerializer().serializeToString(root), wPx, hPx };
 }
 async function formulaPNG(mathEl, zoom = 4) {
-  const f = formulaSVG(mathEl); if (!f) return null;
+  const f = formulaSVG(mathEl); if (!f || f.wPx <= 0 || f.hPx <= 0) return null;
   const url = URL.createObjectURL(new Blob([f.svg], { type: 'image/svg+xml' }));
   try {
     const im = new Image(); im.decoding = 'sync';
     await new Promise((ok, err) => { im.onload = ok; im.onerror = err; im.src = url; });
-    const c = document.createElement('canvas'); c.width = Math.ceil(f.wPx * zoom); c.height = Math.ceil(f.hPx * zoom);
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(f.wPx * zoom)); c.height = Math.max(1, Math.ceil(f.hPx * zoom));
     c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
     return await new Promise(res => c.toBlob(res, 'image/png'));
   } finally { URL.revokeObjectURL(url); }
@@ -81,6 +116,7 @@ async function saveFormulaImage(mathEl, kind) {
 async function copyFormulaImage(mathEl) {
   try {
     const b = await formulaPNG(mathEl);
+    if (!b) throw new Error('A képlet nem alakítható képpé.');
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]);
     toast('A képlet képként a vágólapon – beilleszthető pl. Wordbe vagy PowerPointba');
   } catch (e) { toast('A képlet nem másolható képként (' + errText(e) + '). Mentsd el PNG-ként.'); }
@@ -89,6 +125,8 @@ async function copyFormulaImage(mathEl) {
 /* help: the keyboard shortcuts and a few tips (F1, Ctrl/⌘+/, File menu) – the ⌘ key's name on a Mac */
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 function showShortcuts() {
+  const box = $('#helpBox');
+  if (!box.hidden) return;
   closePops();
   const M = IS_MAC ? '⌘' : 'Ctrl', S = IS_MAC ? '⇧' : 'Shift';
   const groups = [
@@ -107,7 +145,7 @@ function showShortcuts() {
   const e = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   $('#helpBody').innerHTML = groups.map(([t, rows]) => `<section><h3>${e(t)}</h3><table>${rows.map(([k, d]) => `<tr><td><kbd>${e(k)}</kbd></td><td>${e(d)}</td></tr>`).join('')}</table></section>`).join('')
     + `<section class="help-tips"><h3>Tippek</h3><ul>${tips.map(t => `<li>${e(t)}</li>`).join('')}</ul></section>`;
-  const box = $('#helpBox'), back = document.activeElement;
+  const back = document.activeElement;
   box.hidden = false; $('#helpClose').focus();
   const close = () => { box.hidden = true; removeEventListener('keydown', key, true); try { back && back.focus && back.focus({ preventScroll: true }); } catch (err) { /* gone */ } };
   const key = ev => { if (ev.key === 'Escape' || ev.key === 'F1') { ev.preventDefault(); ev.stopPropagation(); close(); } else if (ev.key === 'Tab') { ev.preventDefault(); $('#helpClose').focus(); } };
@@ -126,7 +164,7 @@ async function windowTheme() {
   try { const { getCurrentWindow } = await import('@tauri-apps/api/window'); await getCurrentWindow().setTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'); } catch (e) { /* not available */ }
 }
 themeLabel(); windowTheme();
-$('#fHome').addEventListener('click', () => { closePops(); sessionOpen = true; clearTimeout(autoT); saveLocal(); showHome(true); });
+$('#fHome').addEventListener('click', () => { closePops(); if (typeof flushHF === 'function') flushHF(); sessionOpen = true; clearTimeout(autoT); saveLocal(); showHome(true); });
 $('#expPdf').addEventListener('click', doPdf);
 $('#expPrint').addEventListener('click', doPrint);
 $('#bZoom').addEventListener('click', e => showPop('popZoom', e.currentTarget));

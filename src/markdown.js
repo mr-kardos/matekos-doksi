@@ -5,14 +5,19 @@ import { marked } from 'marked';
 /* ------------------------------------------------------------------ */
 /* Import: Markdown -> TipTap JSON                                     */
 /* ------------------------------------------------------------------ */
-const MATH = '\u0000M', END = '\u0000';
-/** Formulas are taken out before parsing (Markdown would break "_" and "*" in them) and put back as formula nodes. */
+const MATH = '\u0000M', CODE = '\u0000C', END = '\u0000';
+const SAFE_HREF = /^(https?:|mailto:)/i;
+/** Formulas are taken out before parsing (Markdown would break "_" and "*" in them) and put back as formula nodes.
+ *  Code blocks and inline code spans are shielded first so "$" inside code stays code. */
 function protectMath(src) {
-  const list = [];
-  let s = src.replace(/\$\$([\s\S]+?)\$\$/g, (m, t) => { list.push({ tex: t.trim(), display: true }); return MATH + (list.length - 1) + END; });
+  const list = [], codes = [];
+  let s = src.replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n\2[ \t]*(?=\n|$)|$)/g, m => { codes.push(m); return CODE + (codes.length - 1) + END; });
+  s = s.replace(/(`+)([^`\n]+?)\1/g, m => { codes.push(m); return CODE + (codes.length - 1) + END; });
+  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (m, t) => { list.push({ tex: t.trim(), display: true }); return MATH + (list.length - 1) + END; });
   s = s.replace(/\\\[([\s\S]+?)\\\]/g, (m, t) => { list.push({ tex: t.trim(), display: true }); return MATH + (list.length - 1) + END; });
-  s = s.replace(/\\\((.+?)\\\)/g, (m, t) => { list.push({ tex: t.trim(), display: false }); return MATH + (list.length - 1) + END; });
+  s = s.replace(/\\\(([\s\S]+?)\\\)/g, (m, t) => { list.push({ tex: t.trim(), display: false }); return MATH + (list.length - 1) + END; });
   s = s.replace(/(^|[^\\$])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d)/g, (m, pre, t) => { list.push({ tex: t.trim(), display: false }); return pre + MATH + (list.length - 1) + END; });
+  s = s.replace(/\u0000C(\d+)\u0000/g, (m, i) => codes[+i]);
   return { s, list };
 }
 function textWithMath(text, marks, list) {
@@ -27,7 +32,7 @@ function textWithMath(text, marks, list) {
   if (last < text.length) out.push({ type: 'text', text: text.slice(last), ...(marks.length ? { marks } : {}) });
   return out.filter(n => n.type !== 'text' || n.text);
 }
-const unescape = t => t.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+const unescape = t => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;|&#34;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&nbsp;/g, '\u00a0').replace(/&amp;/g, '&');
 function inline(tokens, marks, list, report) {
   const out = [];
   for (const t of tokens || []) {
@@ -40,7 +45,11 @@ function inline(tokens, marks, list, report) {
       case 'em': out.push(...inline(t.tokens, [...marks, { type: 'italic' }], list, report)); break;
       case 'del': out.push(...inline(t.tokens, [...marks, { type: 'strike' }], list, report)); break;
       case 'codespan': out.push(...textWithMath(unescape(t.text), marks, list)); break;
-      case 'link': out.push(...inline(t.tokens, [...marks, { type: 'link', attrs: { href: t.href } }], list, report)); break;
+      case 'link': {
+        const href = String(t.href || '').trim();
+        out.push(...inline(t.tokens, SAFE_HREF.test(href) ? [...marks, { type: 'link', attrs: { href } }] : marks, list, report));
+        break;
+      }
       case 'image': report.images++; break;
       case 'br': out.push({ type: 'hardBreak' }); break;
       case 'html': {
@@ -107,27 +116,33 @@ export function importMarkdown(src) {
 /* ------------------------------------------------------------------ */
 /* Export: TipTap JSON -> Markdown                                     */
 /* ------------------------------------------------------------------ */
-const escMd = t => t.replace(/([\\`*_[\]#|<>])/g, '\\$1').replace(/^(\s*)([-+]|\d+\.)(\s)/, '$1\\$2$3');
-function inlineMd(nodes) {
+const escMd = t => t.replace(/([\\`*_[\]#|<>$~])/g, '\\$1').replace(/^(\s*)([-+]|\d+\.)(\s)/, '$1\\$2$3');
+const mathPipeSafe = tex => String(tex || '').replace(/\\\|/g, '\\Vert ').replace(/\|/g, '\\vert ');
+function inlineMd(nodes, opts = {}) {
   let out = '';
   for (const n of nodes || []) {
     if (n.type === 'text') {
       let t = escMd(n.text);
       const has = k => (n.marks || []).some(m => m.type === k);
-      if (has('superscript')) t = `<sup>${t}</sup>`;
-      if (has('subscript')) t = `<sub>${t}</sub>`;
-      if (has('underline')) t = `<u>${t}</u>`;
-      if (has('strike')) t = `~~${t}~~`;
-      if (has('italic')) t = `*${t}*`;
-      if (has('bold')) t = `**${t}**`;
-      // keep the spaces outside the markers (Markdown needs them there)
-      t = t.replace(/^(\*+|~~)(\s+)/, '$2$1').replace(/(\s+)(\*+|~~)$/, '$2$1');
+      if (t.trim()) {
+        if (has('superscript')) t = `<sup>${t}</sup>`;
+        if (has('subscript')) t = `<sub>${t}</sub>`;
+        if (has('underline')) t = `<u>${t}</u>`;
+        if (has('strike')) t = `~~${t}~~`;
+        if (has('italic')) t = `*${t}*`;
+        if (has('bold')) t = `**${t}**`;
+        // keep the spaces outside the markers (Markdown needs them there)
+        t = t.replace(/^(\*+|~~)(\s+)/, '$2$1').replace(/(\s+)(\*+|~~)$/, '$2$1');
+      }
       const ln = (n.marks || []).find(m => m.type === 'link');
-      out += ln && ln.attrs && ln.attrs.href ? `[${t}](${ln.attrs.href.replace(/\)/g, '%29')})` : t;
-    } else if (n.type === 'math') out += n.attrs.display ? `$$${n.attrs.tex}$$` : `$${n.attrs.tex}$`;
-    else if (n.type === 'hardBreak') out += '  \n';
+      const href = ln && ln.attrs && String(ln.attrs.href || '').trim();
+      out += href && SAFE_HREF.test(href) ? `[${t}](${href.replace(/\)/g, '%29')})` : t;
+    } else if (n.type === 'math') {
+      const tex = opts.inCell ? mathPipeSafe(n.attrs.tex) : n.attrs.tex;
+      out += n.attrs.display ? `$$${tex}$$` : `$${tex}$`;
+    } else if (n.type === 'hardBreak') out += '  \n';
     else if (n.type === 'tab') out += '\t';
-    // pictures and other objects are left out
+    else if (n.type === 'image' && opts.report) opts.report.images++;
   }
   return out;
 }
@@ -160,7 +175,7 @@ function listMd(n, indent, report, opts, start, sty) {
     let first = true;
     for (const c of kids) {
       if (first && (c.type === 'paragraph' || c.type === 'heading')) {
-        out += pad + mark + text + inlineMd(c.content).replace(/\n/g, '\n' + pad + ' '.repeat(mark.length)) + (native ? '\n' : '\n\n');
+        out += pad + mark + text + inlineMd(c.content, { report }).replace(/\n/g, '\n' + pad + ' '.repeat(mark.length)) + (native ? '\n' : '\n\n');
         first = false;
       } else out += blocksMd([c], indent + (native ? mark.length : 3), report, opts).replace(/^\n+/, '') + (native ? '' : '\n');
     }
@@ -181,12 +196,12 @@ function ordinal(n, style) {
   }
 }
 /** The text of a table cell on one line (paragraphs and list items separated by <br>). */
-function cellMd(cell, opts) {
+function cellMd(cell, opts, report) {
   const parts = [];
   const walk = (nodes, prefix) => {
     const ends = {};
     for (const c of nodes || []) {
-      if (c.type === 'paragraph' || c.type === 'heading') { const t = inlineMd(c.content); if (t.trim() || prefix) parts.push(prefix + t); prefix = ''; }
+      if (c.type === 'paragraph' || c.type === 'heading') { const t = inlineMd(c.content, { inCell: true, report }); if (t.trim() || prefix) parts.push(prefix + t); prefix = ''; }
       else if (c.type === 'bulletList' || c.type === 'orderedList') {
         const sty = (c.attrs && c.attrs.numStyle) || opts.num;
         let k = c.type === 'orderedList' ? (c.attrs && c.attrs.cont ? (ends[sty] ?? 0) + 1 : ((c.attrs && c.attrs.start) ?? 1)) : 0;
@@ -196,16 +211,15 @@ function cellMd(cell, opts) {
     }
   };
   walk(cell.content, '');
-  return parts.join('<br>').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  return parts.join('<br>').replace(/\n/g, ' ');
 }
 function blockMd(n, indent, report, opts) {
   const pad = ' '.repeat(indent);
   switch (n.type) {
-    case 'heading': return pad + '#'.repeat(n.attrs.level || 1) + ' ' + inlineMd(n.content) + '\n';
+    case 'heading': return pad + '#'.repeat(n.attrs.level || 1) + ' ' + inlineMd(n.content, { report }) + '\n';
     case 'paragraph': {
-      if (n.content && n.content.some(c => c.type === 'image')) report.images += n.content.filter(c => c.type === 'image').length;
       const only = n.content && n.content.length === 1 && n.content[0].type === 'math';
-      const t = only ? `$$${n.content[0].attrs.tex}$$` : inlineMd(n.content);
+      const t = only ? `$$${n.content[0].attrs.tex}$$` : inlineMd(n.content, { report });
       return t.trim() ? pad + t.replace(/\n/g, '\n' + pad) + '\n' : '';
     }
     case 'bulletList': case 'orderedList': return blocksMd([n], indent, report, opts);
@@ -214,7 +228,7 @@ function blockMd(n, indent, report, opts) {
       for (const r of n.content || []) for (const c of r.content || []) cells.push(c);
       // a borderless layout table (e.g. two columns): its contents one after the other
       if (cells.length && cells.every(c => c.attrs && c.attrs.borderWidth === 0)) return cells.map(c => blocksMd(c.content, indent, report, opts)).filter(Boolean).join('\n');
-      const rows = (n.content || []).map(r => { const row = []; for (const c of r.content || []) { row.push(cellMd(c, opts)); for (let x = 1; x < ((c.attrs && c.attrs.colspan) || 1); x++) row.push(''); } return row; });
+      const rows = (n.content || []).map(r => { const row = []; for (const c of r.content || []) { row.push(cellMd(c, opts, report)); for (let x = 1; x < ((c.attrs && c.attrs.colspan) || 1); x++) row.push(''); } return row; });
       if (!rows.length) return '';
       const w = Math.max(...rows.map(r => r.length));
       const line = r => pad + '| ' + Array.from({ length: w }, (_, i) => r[i] || ' ').join(' | ') + ' |';
@@ -228,6 +242,6 @@ function blockMd(n, indent, report, opts) {
 export function exportMarkdown(doc, title, defaultNum = 'decimal') {
   const report = { images: 0 };
   let md = blocksMd(doc.content || [], 0, report, { num: defaultNum }).replace(/\n{3,}/g, '\n\n');
-  if (title && !(doc.content || []).some(n => n.type === 'heading')) md = `# ${title}\n\n` + md;
+  if (title && !(doc.content || []).some(n => n.type === 'heading')) md = `# ${escMd(String(title).replace(/[\r\n]+/g, ' '))}\n\n` + md;
   return { md: md.trim() + '\n', report };
 }

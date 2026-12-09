@@ -2,7 +2,7 @@
 // (MathLive: cursor and dashed placeholders shown in the formula), with buttons for every
 // notation used in the Hungarian (emelt szintű) érettségi. The TeX code stays available.
 import { MathfieldElement } from 'mathlive';
-import { renderInto, primesTeX } from './math.js';
+import { renderInto, primesTeX, nextRowTeX } from './math.js';
 
 /* ---- fonts of the editing view, embedded (works offline and in the browser version) ---- */
 const FONT_FILES = import.meta.glob('/node_modules/mathlive/fonts/*.woff2', { query: '?inline', import: 'default', eager: true });
@@ -136,11 +136,12 @@ function insert(tpl) {
 /** Shift+Enter: a new row – inside an equation system / aligned rows / matrix right after the current row; in a
  *  one-line formula the formula becomes the first of two rows aligned at their "=" signs. */
 function newRow() {
-  const before = mf.value, env = /\\end\{([a-zA-Z]*matrix|aligned|gathered|cases|array)\}(?![\s\S]*\\end\{)/.exec(before);
+  const before = mf.value;
   // the cursor in the new row's first box: from the end, back over the boxes of the new (last) row
   const intoRow = boxes => { mf.executeCommand('moveToMathfieldEnd'); for (let i = 0; i < boxes; i++) mf.executeCommand('moveToPreviousPlaceholder'); };
   const done = () => { mf.focus(); syncFromField(); fitSoon(); };
-  if (env) {
+  const next = nextRowTeX(before);
+  if (next.wrapped) {
     // inside the rows: MathLive adds one after the current row
     const inside = mf.position < mf.lastOffset;
     if (inside) {
@@ -148,24 +149,16 @@ function newRow() {
       if (mf.value !== before && !(/\\displaylines/.test(mf.value) && !/\\displaylines/.test(before))) return done();
       mf.value = before;
     }
-    // the cursor after the block (or MathLive could not): a new last row, shaped like the rows above
-    const name = env[1], at = env.index, lastRow = before.slice(0, at).split('\\\\').pop();
-    const cols = (lastRow.match(/&/g) || []).length + 1;
-    const row = name === 'aligned' ? (cols > 1 ? ['\\placeholder{}', '=\\placeholder{}', ...Array(cols - 2).fill('\\placeholder{}')].join('&') : '\\placeholder{}')
-      : Array(cols).fill('\\placeholder{}').join('&');
-    mf.value = before.slice(0, at) + '\\\\' + row + before.slice(at);
-    intoRow(cols); return done();
+    mf.value = next.tex;
+    intoRow(next.boxes); return done();
   }
-  // one line so far: it becomes the first of two rows, aligned at the "=" sign
-  const t = before.trim();
-  const first = /=/.test(t) && !/&/.test(t) ? t.replace('=', '&=') : t + '&';
-  mf.value = `\\begin{aligned}${first}\\\\\\placeholder{}&=\\placeholder{}\\end{aligned}`;
-  intoRow(2); done();
+  mf.value = next.tex;
+  intoRow(next.boxes); done();
 }
 function cleanTex() { return primesTeX(mf.getValue('latex-without-placeholders') || '').trim(); }
 function syncFromField() {
   if (document.activeElement !== texBox) texBox.value = mf.value;
-  const t = mf.value.replace(/\\placeholder\{\}/g, '\\square ');
+  const t = mf.value.replace(/\\placeholder(?:\[[^\]]*\])?\{\}/g, '\\square ');
   if (t.trim()) renderInto(prev, t, false, () => {
     // a TeX error: its reason (in Hungarian) under the red TeX
     const bad = prev.querySelector(':scope > .merr');
@@ -255,8 +248,8 @@ function build() {
   grip.addEventListener('pointerdown', e => {
     e.preventDefault(); grip.setPointerCapture(e.pointerId); const y0 = e.clientY, h0 = fw.getBoundingClientRect().height;
     const mv = ev => setFH(h0 + ev.clientY - y0);
-    const up = ev => { grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', up); try { localStorage.setItem('matekosdoksi.mdField', String(setFH(h0 + ev.clientY - y0))); } catch (_) {} };
-    grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up);
+    const up = ev => { grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up); try { localStorage.setItem('matekosdoksi.mdField', String(setFH(h0 + ev.clientY - y0))); } catch (_) {} };
+    grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
   });
   texBox.addEventListener('input', () => { mf.value = texBox.value; markPlaceholders(); syncFromField(); });
   texBox.addEventListener('keydown', e => { if ((e.key === 'Enter' && !e.shiftKey) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm')) { e.preventDefault(); apply(); } else if (e.key === 'Escape') close(); });
@@ -302,6 +295,7 @@ function build() {
     dlg.style.transform = 'none';
   });
   head.addEventListener('pointerup', () => { dragging = null; });
+  head.addEventListener('pointercancel', () => { dragging = null; });
   // resize by the four corners
   for (const c of ['nw', 'ne', 'sw', 'se']) {
     const h = document.createElement('div'); h.className = 'md-rs md-' + c; dlg.appendChild(h);
@@ -318,8 +312,8 @@ function build() {
         if (c.includes('w')) L = r.left + r.width - Wd; if (c.includes('n')) T = r.top + r.height - Ht;
         Object.assign(dlg.style, {left: Math.max(0, L) + 'px', top: Math.max(0, T) + 'px', width: Wd + 'px', height: Ht + 'px'});
       };
-      const up = () => { h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); };
-      h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up);
+      const up = () => { h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); };
+      h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
     });
   }
   showCat('fav');

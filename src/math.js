@@ -36,10 +36,14 @@ export function startMathJax(key = 'bonum') {
       try { document.head.appendChild(window.MathJax.svgStylesheet()); } catch (e) { /* optional */ }
       if (key === 'bonum') { try { await stixGreek(); } catch (e) { console.warn('greek', e); } }
       ready = true; readyResolve();
+    }).catch(e => {
+      console.warn('mathjax startup', e);
+      ready = true; readyResolve();
     });
   });
   const s = document.createElement('script');
   s.src = MJ_SRC(); s.async = true;
+  s.onerror = () => { console.warn('mathjax load failed'); ready = true; readyResolve(); };
   document.head.appendChild(s);
 }
 /** Bonum's math italic α is nearly the same shape as its italic a. With Bonum, every Greek letter of the formulas comes
@@ -135,7 +139,9 @@ function docFor(key) {
     try { uprightGreekIn(out.font.variant.normal.chars); } catch (e) { /* its own italic Greek stays */ }
     return {doc, out, queue: Promise.resolve()};
   });
-  extra.set(key, p); return p;
+  extra.set(key, p);
+  p.catch(() => { if (extra.get(key) === p) extra.delete(key); });
+  return p;
 }
 async function convertIn(key, tex, display, wrap) {
   const d = await docFor(key);
@@ -159,39 +165,54 @@ export function mathStyleOf(el, stop) {
 export function isReady() { return ready; }
 
 /** \boldsymbol does not reach into environments (cases, array, matrices): every cell gets its own. */
-function boldCells(src) {
+export function boldCells(src) {
   const saved = [];
-  const env = /\\begin\{([a-zA-Z*]+)\}(\{[^{}]*\})?((?:(?!\\begin\{)[\s\S])*?)\\end\{\1\}/;
+  const env = /\\begin\{([a-zA-Z*]+)\}(\[[^\[\]]*\])?(\{[^{}]*\})?((?:(?!\\begin\{)[\s\S])*?)\\end\{\1\}/;
   let s = src, m, guard = 0;
   while ((m = env.exec(s)) && guard++ < 200) {
-    const body = m[3], cells = []; let depth = 0, cur = '', out = '';
+    const body = m[4], cells = []; let depth = 0, cur = '', out = '';
     for (let i = 0; i < body.length; i++) {
       const ch = body[i];
-      if (ch === '\\' && body[i + 1] === '\\' && depth === 0) { cells.push(cur); out += wrapCells(cells) + '\\\\'; cells.length = 0; cur = ''; i++; continue; }
+      if (ch === '\\' && body[i + 1] === '\\' && depth === 0) {
+        cells.push(cur); out += wrapCells(cells) + '\\\\'; cells.length = 0; cur = ''; i++;
+        const sp = /^(\*?\s*\[[^\[\]]*\])/.exec(body.slice(i + 1));
+        if (sp) { out += sp[1]; i += sp[1].length; }
+        continue;
+      }
       if (ch === '\\') { cur += ch + (body[i + 1] || ''); i++; continue; }
       if (ch === '{') depth++; else if (ch === '}') depth--;
       if (ch === '&' && depth === 0) { cells.push(cur); cur = ''; continue; }
       cur += ch;
     }
     cells.push(cur); out += wrapCells(cells);
-    saved.push(`\\begin{${m[1]}}${m[2] || ''}${out}\\end{${m[1]}}`);
+    saved.push(`\\begin{${m[1]}}${m[2] || ''}${m[3] || ''}${out}\\end{${m[1]}}`);
     s = s.slice(0, m.index) + '\u0001' + (saved.length - 1) + '\u0001' + s.slice(m.index + m[0].length);
   }
   let k = 0;
   while (/\u0001\d+\u0001/.test(s) && k++ < 200) s = s.replace(/\u0001(\d+)\u0001/g, (x, n) => saved[+n]);
   return s;
 }
-function wrapCells(cells) { return cells.map(c => c.trim() ? `\\boldsymbol{${c}}` : c).join('&'); }
-function hun(tex, display, bold) {
+function wrapCell(c) {
+  if (!c.trim()) return c;
+  const lead = /^(\s*(?:\\hline(?![a-zA-Z])|\\cline\{[^{}]*\})\s*)+/.exec(c);
+  const pre = lead ? lead[0] : '';
+  let rest = c.slice(pre.length);
+  const trail = /(\s*(?:\\hline(?![a-zA-Z])|\\cline\{[^{}]*\})\s*)+$/.exec(rest);
+  const suf = trail ? trail[0] : '';
+  rest = rest.slice(0, rest.length - suf.length);
+  return pre + (rest.trim() ? `\\boldsymbol{${rest}}` : rest) + suf;
+}
+function wrapCells(cells) { return cells.map(wrapCell).join('&'); }
+const HUN_TRIG = { arctan: 'arctg', arccot: 'arcctg', tan: 'tg', cot: 'ctg' };
+export function hun(tex, display, bold) {
   let s = tex;
   if (opts.hunTrig) {
-    s = s.replace(/\\arctan(?![a-zA-Z])/g, '\\arctg').replace(/\\arccot(?![a-zA-Z])/g, '\\arcctg')
-      .replace(/\\tan(?![a-zA-Z])/g, '\\tg').replace(/\\cot(?![a-zA-Z])/g, '\\ctg');
+    s = s.replace(/(\\+)(arctan|arccot|tan|cot)(?![a-zA-Z])/g, (m, bs, fn) => bs.length % 2 === 1 ? bs + HUN_TRIG[fn] : m);
   }
   if (opts.decComma) s = s.replace(/(\d),(?=\d)/g, '$1{,}');
   s = autoFences(s);
   // integrals with their limits above and below the sign (amsmath's "intlimits")
-  s = s.replace(/\\(int|iint|iiint|oint)(?![a-zA-Z])(?!\s*\\(?:no)?limits)/g, '\\$1\\limits');
+  s = s.replace(/(\\+)(int|iint|iiint|oint)(?![a-zA-Z])(?!\s*\\(?:no)?limits)/g, (m, bs, op) => bs.length % 2 === 1 ? bs + op + '\\limits' : m);
   // inline formulas in display size (full fractions, limits above/below) – but they stay in the line
   if (bold) s = '\\boldsymbol{' + boldCells(s) + '}';
   if (!display && opts.displayInline) s = '\\displaystyle ' + s;
@@ -213,11 +234,13 @@ export function renderSVG(tex, display, bold, wrap, font) {
     // another font: its own document and queue; if it cannot be loaded, the presentation's font is used
     ? convertIn(font, hun(tex, display, bold), display, wrap).catch(e => { console.warn('math font', font, e); return renderSVG(tex, display, bold, wrap, null); })
     : (queue = queue.then(() => mathReady).then(() => {
+        if (!window.MathJax?.tex2svgPromise) return null;
         const lb = window.MathJax.startup.output?.options?.linebreaks; if (lb) lb.inline = !!wrap && !display;
         return window.MathJax.tex2svgPromise(hun(tex, display, bold), { display: !!display });
       }).catch(() => null)))
     .then(node => {
-      if (node && node.html !== undefined) return node;      // came back already finished (fallback above)
+      if (!node) return null;
+      if (node.html !== undefined) return node;      // came back already finished (fallback above)
       const bad = node.querySelector('[data-mjx-error], merror, [data-mml-node="merror"]');
       // a TeX error: not MathJax's English yellow box – the formula's own TeX in red, with the reason in Hungarian
       if (bad) return { html: null, error: hunTexError(bad.getAttribute('data-mjx-error') || bad.getAttribute('title') || '') };
@@ -231,12 +254,81 @@ export function renderSVG(tex, display, bold, wrap, font) {
       return { html: node.outerHTML, error: false };
     })
     .catch(() => null)
-    .then(r => { done.set(key, r); return r; });
+    .then(r => { if (r != null) done.set(key, r); else if (cache.get(key) === p) cache.delete(key); return r; });
   cache.set(key, p);
   if (cache.size > 3000) { const old = cache.keys().next().value; cache.delete(old); done.delete(old); }   // both stay bounded
   return p;
 }
 export function clearMathCache() { cache.clear(); done.clear(); }
+
+/** Find index of first top-level '=' (brace depth 0, outside nested \begin...\end), or -1. */
+export function topLevelEq(tex) {
+  let depth = 0, envDepth = 0;
+  for (let i = 0; i < tex.length; i++) {
+    const ch = tex[i];
+    if (ch === '\\') {
+      const m = /^\\(begin|end)\{[a-zA-Z*]+\}/.exec(tex.slice(i));
+      if (m) { envDepth += m[1] === 'begin' ? 1 : -1; i += m[0].length - 1; continue; }
+      i++; continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') depth = Math.max(0, depth - 1);
+    else if (ch === '=' && depth === 0 && envDepth === 0) return i;
+  }
+  return -1;
+}
+/** Compute the new TeX when Shift+Enter adds a row in the formula editor (respecting brace/environment nesting). */
+export function nextRowTeX(before) {
+  const trimmed = before.trim();
+  const outer = /^(?:\\left\s*\\\{\s*)?\\begin\{([a-zA-Z]*matrix|aligned|gathered|cases|array)\}([\s\S]*)\\end\{\1\}(\s*(?:\\right\.|\\right[^\s])?\s*)$/.exec(trimmed);
+  if (outer) {
+    const name = outer[1], endTag = `\\end{${name}}`, at = before.lastIndexOf(endTag);
+    const openTag = `\\begin{${name}}`, bodyStart = before.indexOf(openTag) + openTag.length;
+    const body = before.slice(bodyStart, at);
+    let depth = 0, envDepth = 0, lastRowStart = 0;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i];
+      if (ch === '\\') {
+        const m = /^\\(begin|end)\{[a-zA-Z*]+\}/.exec(body.slice(i));
+        if (m) { envDepth += m[1] === 'begin' ? 1 : -1; i += m[0].length - 1; continue; }
+        if (body[i + 1] === '\\' && depth === 0 && envDepth === 0) { lastRowStart = i + 2; i++; continue; }
+        i++; continue;
+      }
+      if (ch === '{') depth++;
+      else if (ch === '}') depth = Math.max(0, depth - 1);
+    }
+    const lastRow = body.slice(lastRowStart);
+    let cols = 1; depth = 0; envDepth = 0;
+    for (let i = 0; i < lastRow.length; i++) {
+      const ch = lastRow[i];
+      if (ch === '\\') {
+        const m = /^\\(begin|end)\{[a-zA-Z*]+\}/.exec(lastRow.slice(i));
+        if (m) { envDepth += m[1] === 'begin' ? 1 : -1; i += m[0].length - 1; continue; }
+        i++; continue;
+      }
+      if (ch === '{') depth++;
+      else if (ch === '}') depth = Math.max(0, depth - 1);
+      else if (ch === '&' && depth === 0 && envDepth === 0) cols++;
+    }
+    const row = name === 'aligned' ? (cols > 1 ? ['\\placeholder{}', '=\\placeholder{}', ...Array(cols - 2).fill('\\placeholder{}')].join('&') : '\\placeholder{}')
+      : Array(cols).fill('\\placeholder{}').join('&');
+    return { tex: before.slice(0, at) + '\\\\' + row + before.slice(at), boxes: cols, wrapped: true };
+  }
+  const eqAt = topLevelEq(trimmed);
+  let hasTopAmp = false, d = 0, ed = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '\\') {
+      const m = /^\\(begin|end)\{[a-zA-Z*]+\}/.exec(trimmed.slice(i));
+      if (m) { ed += m[1] === 'begin' ? 1 : -1; i += m[0].length - 1; continue; }
+      i++; continue;
+    }
+    if (ch === '{') d++; else if (ch === '}') d = Math.max(0, d - 1);
+    else if (ch === '&' && d === 0 && ed === 0) { hasTopAmp = true; break; }
+  }
+  const first = eqAt >= 0 && !hasTopAmp ? trimmed.slice(0, eqAt) + '&=' + trimmed.slice(eqAt + 1) : trimmed + '&';
+  return { tex: `\\begin{aligned}${first}\\\\\\placeholder{}&=\\placeholder{}\\end{aligned}`, boxes: 2, wrapped: false };
+}
 
 /* MathJax's TeX error messages, in Hungarian (the most common ones; any other keeps MathJax's own words) */
 const HU_ERRORS = [
@@ -288,6 +380,7 @@ export const cleanTeX = t => primesTeX(String(t || '').replace(/[\u200B-\u200D\u
  *  All of them become what TeX writes: x', x'', x''', {}^{\circ} \u2013 the same look and spacing as typed TeX. */
 export function primesTeX(t) {
   return String(t || '')
+    .replace(/\^\s*(?:\{\s*\\degree(?![a-zA-Z])\s*\}|\\degree(?![a-zA-Z]))/g, '^{\\circ}')
     .replace(/\\degree(?![a-zA-Z])/g, '{}^{\\circ}')
     .replace(/‴/g, "'''").replace(/″/g, "''").replace(/′/g, "'")                 // prime signs typed as characters
     .replace(/\\(triple|double)prime(?![a-zA-Z])/g, (m, k) => k === 'triple' ? "'''" : "''")
@@ -295,12 +388,14 @@ export function primesTeX(t) {
     .replace(/(?:\^\s*(?:\{\s*(?:(?:'|\\prime(?![a-zA-Z]))\s*)+\}|\\prime(?![a-zA-Z])))+/g, m => "'".repeat((m.match(/'|\\prime/g) || []).length))
     .replace(/([^{^\s\\]|\})\s*\\prime(?![a-zA-Z])/g, "$1'");
 }
+const OPT_ARG_CMD = /^\\(sqrt|xrightarrow|xleftarrow|xleftrightarrow|xRightarrow|xLeftarrow|xLeftrightarrow|stackrel|raisebox|makebox|framebox|parbox)$/;
+const INTERVAL_OP = /^([=<>+,;:]|\\(?:cup|cap|setminus|in|notin|subset|subseteq|supset|supseteq|land|lor|Rightarrow|Leftarrow|Leftrightarrow|iff|implies|to|rightarrow|leftarrow|leftrightarrow|ne|le|ge|leq|geq|approx|equiv|mid|quad|qquad|,|;|!|\s|text(?:rm|it|bf)?\b.*|mbox\b.*|hbox\b.*))$/;
 /**
  * Brackets typed as they are – ( ) [ ] \{ \} – grow with what is between them, as if written with \left … \right.
  * Pairs are found within the same group and alignment cell; a bracket that has no pair (a Hungarian interval such as
- * ]a; b[ or [a; b[) stays as it is, and so does one written with \left, \right, \big…, the optional argument of
- * \sqrt[3]{…}, and anything in \text{…}. \mathopen{} / \mathclose{} keep TeX's spacing of a plain bracket: f(x) gets
- * no space before the bracket, as with the mleftright package.
+ * ]a; b[ or [a; b[) stays as it is, and so does one written with \left, \right, \big…, optional [...] arguments of
+ * \sqrt / \xrightarrow / \begin{...}, and anything in \text{…}. \mathopen{} / \mathclose{} keep TeX's spacing of a
+ * plain bracket: f(x) gets no space before the bracket, as with the mleftright package.
  */
 export function autoFences(s) {
   const toks = [], n = s.length;
@@ -319,13 +414,25 @@ export function autoFences(s) {
         const e = s[j] === '{' ? groupEnd(j, '{', '}') : -1;
         if (e > 0) { toks.push({ t: s.slice(i, e + 1), k: 'x' }); i = e + 1; prev = 'x'; continue; }
       }
+      if (cmd === '\\begin' || cmd === '\\end') {
+        let j = i + cmd.length; while (s[j] === ' ') j++;
+        const e = s[j] === '{' ? groupEnd(j, '{', '}') : -1;
+        if (e > 0) {
+          let endPos = e + 1;
+          if (cmd === '\\begin') {
+            let k2 = endPos; while (s[k2] === ' ') k2++;
+            if (s[k2] === '[') { const e2 = groupEnd(k2, '[', ']'); if (e2 > 0) endPos = e2 + 1; }
+          }
+          toks.push({ t: s.slice(i, endPos), k: 'cell' }); i = endPos; prev = 'x'; continue;
+        }
+      }
       if (cmd === '\\{' || cmd === '\\}') { toks.push({ t: cmd, k: cmd === '\\{' ? 'o' : 'c' }); i += 2; prev = cmd; continue; }
       if (cmd === '\\\\') { toks.push({ t: cmd, k: 'cell' }); i += 2; prev = cmd;
         if (/^\s*\[/.test(s.slice(i))) { const j = s.indexOf('[', i), e = groupEnd(j, '[', ']'); if (e > 0) { toks.push({ t: s.slice(i, e + 1), k: 'x' }); i = e + 1; } }   // \\[2pt]
         continue; }
       toks.push({ t: cmd, k: 'x' }); i += cmd.length; prev = cmd; continue;
     }
-    if (c === '[' && /^\\sqrt$/.test(prev)) {                            // \sqrt[3]{…}: an argument, not a bracket
+    if (c === '[' && OPT_ARG_CMD.test(prev)) {                            // \sqrt[3]{…}, \xrightarrow[a]{b}: an argument, not a bracket
       const e = groupEnd(i, '[', ']'); if (e > 0) { toks.push({ t: s.slice(i, e + 1), k: 'x' }); i = e + 1; prev = 'x'; continue; }
     }
     if (c === '(' || c === '[') toks.push({ t: c, k: 'o' });
@@ -337,17 +444,50 @@ export function autoFences(s) {
     if (!/\s/.test(c)) prev = c;
     i++;
   }
-  // pairs: an opening and the next closing one at the same depth, with no cell boundary between them
+  const prevNonWs = idx => { for (let j = idx - 1; j >= 0; j--) if (!/^\s+$/.test(toks[j].t)) return toks[j]; return null; };
+  const nextNonWs = idx => { for (let j = idx + 1; j < toks.length; j++) if (!/^\s+$/.test(toks[j].t)) return toks[j]; return null; };
+  const isBoundary = tk => !tk || tk.k === 'cell' || tk.k === 'g+' || tk.k === 'g-' || INTERVAL_OP.test(tk.t);
+  const canMatch = (openT, closeT) => openT === '\\{' ? closeT === '\\}' : closeT !== '\\}';
+  // pairs: an opening and a compatible closing one at the same depth, skipping Hungarian reversed interval brackets
   const stack = [];
   let depth = 0;
-  for (const tk of toks) {
+  for (let idx = 0; idx < toks.length; idx++) {
+    const tk = toks[idx];
     if (tk.k === 'g+') { depth++; continue; }
     if (tk.k === 'g-') { while (stack.length && stack[stack.length - 1].d >= depth) stack.pop(); depth--; continue; }
     if (tk.k === 'cell') { while (stack.length && stack[stack.length - 1].d >= depth) stack.pop(); continue; }
-    if (tk.k === 'o') stack.push({ tk, d: depth });
-    else if (tk.k === 'c' && stack.length && stack[stack.length - 1].d === depth) {
-      const o = stack.pop().tk;
-      o.t = '\\mathopen{}\\left' + o.t; tk.t = '\\right' + tk.t + '\\mathclose{}';
+    if (tk.k === 'o') {
+      // Hungarian reversed closing bracket "[" (e.g. "]a; b[ \cup ]c; d[" or "[0; \pi/2[ \cup ..."):
+      // preceded by an operand (not boundary/open) and followed by boundary/operator/closer
+      if (tk.t === '[') {
+        const p = prevNonWs(idx), nx = nextNonWs(idx);
+        const afterOperand = p && !isBoundary(p) && p.k !== 'o' && !(p.k === 'c' && p.t === ']') || (p && p.k === 'g-');
+        const beforeEndOrOp = !nx || isBoundary(nx) || (nx.k === 'c' && (nx.t === '\\}' || nx.t === ')'));
+        if (afterOperand && beforeEndOrOp) {
+          // if an unclosed "[" at this depth opened this half-open interval (e.g. "[0; \pi/2["), pop it untouched
+          if (stack.length && stack[stack.length - 1].d === depth && stack[stack.length - 1].tk.t === '[') stack.pop();
+          continue;
+        }
+      }
+      stack.push({ tk, d: depth });
+    } else if (tk.k === 'c') {
+      // Hungarian reversed opening bracket "]" (e.g. "]a; b[" or "\in ]0; 1[" or "\cup ]a; b]"):
+      // preceded by start/operator/opener and followed by an operand
+      if (tk.t === ']') {
+        const p = prevNonWs(idx), nx = nextNonWs(idx);
+        const afterStartOrOp = !p || isBoundary(p) || p.k === 'o' || p.k === 'g+';
+        const beforeOperand = nx && !isBoundary(nx) && nx.k !== 'c';
+        if (afterStartOrOp && beforeOperand) continue;
+      }
+      let matchIdx = -1;
+      for (let sIdx = stack.length - 1; sIdx >= 0 && stack[sIdx].d === depth; sIdx--) {
+        if (canMatch(stack[sIdx].tk.t, tk.t)) { matchIdx = sIdx; break; }
+      }
+      if (matchIdx >= 0) {
+        const o = stack[matchIdx].tk;
+        stack.length = matchIdx;
+        o.t = '\\mathopen{}\\left' + o.t; tk.t = '\\right' + tk.t + '\\mathclose{}';
+      }
     }
   }
   return toks.map(t => t.t).join('');

@@ -74,11 +74,18 @@ function openMath(pos, node) {
   });
 }
 
+function flushFormulaEditorIfOpen() {
+  if (isMathEditorOpen()) applyMathEditor();
+}
+
 const mprev = $('#mprev');
 function showPreview(p) {
   if (!p) { mprev.hidden = true; return; }
-  mprev.innerHTML = '<div class="mp-m"></div><div class="mp-hint">Írj $ jelet a képlet lezárásához</div>';
-  const box = mprev.firstChild;
+  let box = mprev.querySelector('.mp-m');
+  if (!box) {
+    mprev.innerHTML = '<div class="mp-m"></div><div class="mp-hint">Írj $ jelet a képlet lezárásához</div>';
+    box = mprev.firstChild;
+  }
   mprev.hidden = false;
   const place = () => {
     mprev.style.left = Math.max(8, Math.min(p.coords.left - 12, innerWidth - mprev.offsetWidth - 8)) + 'px';
@@ -86,7 +93,13 @@ function showPreview(p) {
     if (top + mprev.offsetHeight > innerHeight - 8) top = p.coords.top - mprev.offsetHeight - 8;
     mprev.style.top = top + 'px';
   };
-  renderInto(box, p.tex, false, place);
+  let look = null;
+  try {
+    const sel = editor.state.selection, d = editor.view.domAtPos(sel.from);
+    const el = d.node.nodeType === 1 ? d.node : d.node.parentElement;
+    look = lookAtDom(el, marksAt(editor.state).some(m => m.type.name === 'bold'));
+  } catch (e) { look = null; }
+  renderInto(box, p.tex, false, place, !!(look && look.bold), false, look && look.font);
   place();
 }
 

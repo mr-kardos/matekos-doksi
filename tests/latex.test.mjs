@@ -56,3 +56,40 @@ test('headings, page breaks, table of contents; tables with merged cells; pictur
   assert.match(r.tex, /\\usepackage\[a5paper,top=10mm,bottom=10mm,left=15mm,right=15mm\]\{geometry\}/);
   assert.match(r.tex, /\\usepackage\{multirow\}/);
 });
+
+test('LaTeX fixes ghost list items, cell line breaks, 2D merged cells, symbols, and adds intlimits/shading/bold math', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      { type: 'heading', attrs: { level: 1 }, content: [tx('Fejezet', [{ type: 'underline' }, { type: 'bold' }])] },
+      p(
+        tx('f ∘ g, 30°, 5‴, a ∤ b '),
+        tx('kiemelt', [{ type: 'highlight', attrs: { color: '#fff176' } }]),
+        { type: 'math', attrs: { tex: '90\\degree + \\int_0^1 x\\,dx' }, marks: [{ type: 'bold' }, { type: 'textStyle', attrs: { color: '#c0392b' } }] }
+      ),
+      { type: 'orderedList', content: [
+        { type: 'listItem', attrs: { ghost: true }, content: [{ type: 'orderedList', content: [li('alpont')] }] }
+      ] },
+      { type: 'table', content: [
+        { type: 'tableRow', content: [
+          { type: 'tableCell', attrs: { colspan: 2, rowspan: 2, background: '#e3f2fd' }, content: [p(tx('sor1'), { type: 'hardBreak' }, tx('sor2'))] },
+          { type: 'tableCell', content: [p(tx('R1C3'))] }
+        ] },
+        { type: 'tableRow', content: [{ type: 'tableCell', content: [p(tx('R2C3'))] }] }
+      ] }
+    ]
+  };
+  const r = exportLatex(doc, 'Cím\nInjekció');
+  const b = body(r);
+  assert.match(r.tex, /^% Cím Injekció –/);
+  assert.match(r.tex, /\\usepackage\[intlimits\]\{amsmath\}/);
+  assert.match(b, /\\addcontentsline\{toc\}\{section\}\{Fejezet\}/, 'fragile marks stripped from TOC line');
+  assert.ok(b.includes('\\ensuremath{\\circ}') && b.includes('\\ensuremath{{}^{\\circ}}') && b.includes('\\ensuremath{{}^{\\prime\\prime\\prime}}') && b.includes('\\ensuremath{\\nmid}'));
+  assert.equal(r.report.unknownChars, 0);
+  assert.ok(b.includes('\\colorbox[HTML]{FFF176}{kiemelt}'));
+  assert.ok(b.includes('\\textcolor[HTML]{C0392B}{$\\displaystyle \\boldsymbol{90{}^{\\circ} + \\int_0^1 x\\,dx}$}'));
+  assert.match(b, /\\item\[\] \\begin\{enumerate\}/, 'ghost item emits \\item[]');
+  assert.ok(b.includes('sor1\\newline sor2') && !b.includes('sor1\\\\'), 'cell hardBreak emits \\newline');
+  assert.ok(b.includes('\\cellcolor[HTML]{E3F2FD}'), 'table cell shading exported');
+  assert.ok(b.includes('\\multicolumn{2}{|c|}{} & R2C3'), '2D merged cell uses \\multicolumn on covered row');
+});

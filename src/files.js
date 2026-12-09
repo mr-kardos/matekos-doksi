@@ -1,6 +1,13 @@
 // Saving and opening (as in Matekos Prezi) with the desktop app's native dialogs.
 export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
-export const safeName = t => (t || 'dokumentum').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 120) || 'dokumentum';
+const DESKTOP_ONLY = 'Ez a funkció csak az asztali (Windows / macOS) alkalmazásban érhető el.';
+const WIN_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+export const safeName = t => {
+  let s = String(t || 'dokumentum').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '').replace(/[. ]+$/, '').trim().slice(0, 120);
+  if (!s) return 'dokumentum';
+  if (WIN_RESERVED.test(s)) s += '_';
+  return s;
+};
 const baseName = p => String(p).split(/[\\/]/).pop();
 const DOC_EXT = /\.(mdoksi|kiadvany|html?|json)$/i;
 
@@ -38,21 +45,28 @@ export function documentJSON(data) { return JSON.stringify({ app: 'matekos-doksi
 export class DocumentError extends Error {}
 /** Reads .mdoksi (JSON) – and .html files saved by earlier browser test versions. */
 export function parseDocumentFile(text) {
-  if (/^\s*\{/.test(text)) {
-    let d;
-    try { d = JSON.parse(text); } catch (e) { throw new DocumentError('A fájl sérült (nem olvasható Matekos Doksi dokumentum).'); }
+  const clean = String(text ?? '').replace(/^\uFEFF/, '');
+  const validate = d => {
     if (!d || typeof d !== 'object' || (d.app && d.app !== 'matekos-doksi')) throw new DocumentError('Ez a fájl nem Matekos Doksi dokumentum.');
     if (+d.v > DOC_VERSION) throw new DocumentError('Ezt a dokumentumot a Matekos Doksi egy újabb változata készítette. Frissítsd a programot, hogy megnyithasd.');
     return d;
+  };
+  if (/^\s*\{/.test(clean)) {
+    let d;
+    try { d = JSON.parse(clean); } catch (e) { throw new DocumentError('A fájl sérült (nem olvasható Matekos Doksi dokumentum).'); }
+    return validate(d);
   }
-  const d = new DOMParser().parseFromString(text, 'text/html');
+  const d = new DOMParser().parseFromString(clean, 'text/html');
   const s = d.getElementById('mdoksi-data') || d.getElementById('kiadvany-data');
   if (!s) throw new Error('nem Matekos Doksi dokumentum');
-  return JSON.parse(s.textContent);
+  let parsed;
+  try { parsed = JSON.parse(s.textContent); } catch (e) { throw new DocumentError('A fájl sérült (nem olvasható Matekos Doksi dokumentum).'); }
+  return validate(parsed);
 }
 
 /** Save the editable document: its own file (asks only the first time), or a new file (saveAs). */
 export async function saveDocument(data, saveAs) {
+  if (!isTauri()) throw new Error(DESKTOP_ONLY);
   const json = documentJSON(data);
   const { save } = await import('@tauri-apps/plugin-dialog');
   let path = !saveAs && currentPath && /\.mdoksi$/i.test(currentPath) ? currentPath : null;
@@ -76,6 +90,7 @@ export async function saveDocument(data, saveAs) {
 
 /** Rename the document's own file (title box). Returns the new file name, or null when not possible. */
 export async function renameCurrentFile(newTitle) {
+  if (!isTauri()) throw new Error(DESKTOP_ONLY);
   const name = safeName(newTitle) + '.mdoksi';
   if (currentPath) {
     if (baseName(currentPath) === name) return name;
@@ -96,6 +111,7 @@ export async function currentFileExists() {
 
 /** Pick a document. Returns {data, path, name} or null (or {error}). */
 export async function openDocumentFile() {
+  if (!isTauri()) throw new Error(DESKTOP_ONLY);
   const { open } = await import('@tauri-apps/plugin-dialog');
   const path = await open({ multiple: false, filters: [{ name: 'Matekos Doksi dokumentum', extensions: ['mdoksi', 'kiadvany', 'html', 'htm', 'json'] }] });
   if (!path) return null;
@@ -103,6 +119,7 @@ export async function openDocumentFile() {
 }
 /** Desktop: read a document from a path (e.g. a double-clicked .mdoksi file). */
 export async function openPathFile(path) {
+  if (!isTauri()) throw new Error(DESKTOP_ONLY);
   const { readTextFile } = await import('@tauri-apps/plugin-fs');
   const text = await readTextFile(path);
   try { const data = parseDocumentFile(text); if (/\.mdoksi$/i.test(path)) noteRecent(path); return { data, path, name: baseName(path) }; }
@@ -144,6 +161,7 @@ export async function saveFileAs(data, defaultName, filterName, ext, mime = 'app
 }
 /** PDF export. */
 export async function savePdfBlob(blob, title) {
+  if (!isTauri()) throw new Error(DESKTOP_ONLY);
   const { save } = await import('@tauri-apps/plugin-dialog');
   const { writeFile } = await import('@tauri-apps/plugin-fs');
   const path = await save({ defaultPath: safeName(title) + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }] });
@@ -153,6 +171,7 @@ export async function savePdfBlob(blob, title) {
 }
 /** Desktop printing: the exact PDF is opened in the system PDF viewer, which prints it at true size. */
 export async function printPdfBlob(blob, title) {
+  if (!isTauri()) throw new Error(DESKTOP_ONLY);
   const { tempDir, join } = await import('@tauri-apps/api/path');
   const { writeFile } = await import('@tauri-apps/plugin-fs');
   const { openPath } = await import('@tauri-apps/plugin-opener');
@@ -160,6 +179,29 @@ export async function printPdfBlob(blob, title) {
   await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
   await openPath(path);
   return 'Megnyitva a PDF-nézőben – nyomtasd „Tényleges méret” (100%) beállítással';
+}
+/** Desktop: remove stale print PDFs left in the OS temp folder by previous sessions. */
+export async function cleanupOldPrintPdfs(maxAgeMs = 3600000) {
+  if (!isTauri()) return 0;
+  try {
+    const { tempDir, join } = await import('@tauri-apps/api/path');
+    const { readDir, remove } = await import('@tauri-apps/plugin-fs');
+    const dir = await tempDir(), now = Date.now();
+    const entries = await readDir(dir);
+    let removed = 0;
+    for (const ent of entries) {
+      const m = /^matekos-doksi-print-(\d+)-.+\.pdf$/i.exec(ent.name || '');
+      if (!m || now - Number(m[1]) < maxAgeMs) continue;
+      try { await remove(await join(dir, ent.name)); removed++; } catch (e) { /* locked by viewer */ }
+    }
+    return removed;
+  } catch (e) { return 0; }
+}
+/** Desktop: open a second independent application window. */
+export async function openNewWindow() {
+  if (!isTauri()) throw new Error('Új ablak megnyitása csak az asztali (Windows / macOS) alkalmazásban érhető el.');
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('open_new_window');
 }
 
 /* ---------- autosave: the last state survives a crash or a closed window ----------
@@ -225,6 +267,13 @@ async function liveSlots() {
   } catch (e) { /* ignore */ }
   return live;
 }
+function claimHeartbeat(id) {
+  const beat = () => { try { localStorage.setItem(ALIVE + id, String(Date.now())); } catch (e) { /* ignore */ } };
+  beat(); const t = setInterval(beat, 3000);
+  const stop = () => { clearInterval(t); try { localStorage.removeItem(ALIVE + id); } catch (e) { /* ignore */ } };
+  addEventListener('pagehide', stop);
+  return stop;
+}
 /** Take a slot for this window. Resolves to a release function, or to null when another window owns the slot.
  *  wait = true: this window's own slot after a reload – wait until the old page has let it go. */
 function claim(id, wait = false) {
@@ -232,14 +281,10 @@ function claim(id, wait = false) {
     navigator.locks.request(LOCK + id, wait ? {} : { ifAvailable: true }, lock => {
       if (!lock) { res(null); return undefined; }
       return new Promise(release => res(() => release()));
-    }).catch(() => res(() => {}));
+    }).catch(() => res(claimHeartbeat(id)));
   });
   // older systems without the Locks API: a heartbeat
-  const beat = () => { try { localStorage.setItem(ALIVE + id, String(Date.now())); } catch (e) { /* ignore */ } };
-  beat(); const t = setInterval(beat, 3000);
-  const stop = () => { clearInterval(t); try { localStorage.removeItem(ALIVE + id); } catch (e) { /* ignore */ } };
-  addEventListener('pagehide', stop);
-  return Promise.resolve(stop);
+  return Promise.resolve(claimHeartbeat(id));
 }
 async function readSlot(db, id) {
   const s = db.transaction(STORE).objectStore(STORE), rg = mediaRange(id);
@@ -292,9 +337,17 @@ export async function loadAutosave() {
 
     let own = null; try { own = sessionStorage.getItem(SLOT_KEY); } catch (e) { own = null; }
     drafts = [];
-    if (own) { slot = own; claim(slot, true); }                 // the same window after a reload
-    else {
-      const ids = (await req(store('readonly').getAllKeys())).filter(k => typeof k === 'string' && k.startsWith('doc:')).map(k => k.slice(4));
+    const ids = (await req(store('readonly').getAllKeys())).filter(k => typeof k === 'string' && k.startsWith('doc:')).map(k => k.slice(4));
+    if (own) {
+      slot = own;
+      // await lock on reload (bounded so a duplicated tab / mock lock never deadlocks)
+      const rel = await claim(slot, false);
+      if (!rel) await Promise.race([claim(slot, true), new Promise(r => setTimeout(r, 150))]);
+      const live = await liveSlots(), free = [];
+      for (const id of ids) if (id !== slot && !live.has(id)) { const v = await req(store('readonly').get('doc:' + id)); if (v) free.push({ id, v }); }
+      free.sort((a, b) => (b.v.at || 0) - (a.v.at || 0));
+      for (const { id, v } of free) { if (v.dirty && (v.doc || v.html)) drafts.push(draftInfo(id, v)); }
+    } else {
       const live = await liveSlots(), free = [];
       for (const id of ids) if (!live.has(id)) { const v = await req(store('readonly').get('doc:' + id)); if (v) free.push({ id, v }); }
       free.sort((a, b) => (b.v.at || 0) - (a.v.at || 0));
@@ -304,7 +357,7 @@ export async function loadAutosave() {
         const release = await claim(id);                        // nothing unsaved in it: no longer needed
         if (release) { try { await removeSlot(db, id); } finally { release(); } }
       }
-      if (!slot) { slot = newSlot(); claim(slot, true); }
+      if (!slot) { slot = newSlot(); await claim(slot, true); }
       try { sessionStorage.setItem(SLOT_KEY, slot); } catch (e) { /* ignore */ }
     }
     const r = await readSlot(db, slot);
@@ -312,12 +365,51 @@ export async function loadAutosave() {
     mediaIds = new Map(Object.entries(r?.media || {}).map(([id, url]) => [url, id]));
     return r ? r.value : null;
   } catch (e) {
-    if (!slot) { slot = newSlot(); claim(slot, true); try { sessionStorage.setItem(SLOT_KEY, slot); } catch (e2) { /* ignore */ } }
+    if (!slot) { slot = newSlot(); await claim(slot, true).catch(() => {}); try { sessionStorage.setItem(SLOT_KEY, slot); } catch (e2) { /* ignore */ } }
     return null;
   } finally { db?.close(); }
 }
 /** Unsaved documents of windows that are no longer running: [{id, title, at, path}], newest first. */
 export const recoverableDrafts = () => drafts;
+/** Refresh the recoverable drafts list from IndexedDB (e.g. when reopening the home screen). */
+export async function refreshDrafts() {
+  let db = null;
+  try {
+    db = await idb();
+    const s = db.transaction(STORE, 'readonly').objectStore(STORE);
+    const ids = (await req(s.getAllKeys())).filter(k => typeof k === 'string' && k.startsWith('doc:')).map(k => k.slice(4));
+    const live = await liveSlots(), free = [];
+    for (const id of ids) if (id !== slot && !live.has(id)) { const v = await req(s.get('doc:' + id)); if (v && v.dirty && (v.doc || v.html)) free.push({ id, v }); }
+    free.sort((a, b) => (b.v.at || 0) - (a.v.at || 0));
+    drafts = free.map(({ id, v }) => draftInfo(id, v));
+    return drafts;
+  } catch (e) { return drafts; } finally { db?.close(); }
+}
+/** Read a recoverable draft WITHOUT deleting it (so the caller can validate/load before deleting). */
+export async function peekDraft(id) {
+  let db = null;
+  try {
+    const release = await claim(id); if (!release) return null;
+    try {
+      db = await idb();
+      const r = await readSlot(db, id);
+      return r ? r.value : null;
+    } finally { release(); }
+  } catch (e) { return null; } finally { db?.close(); }
+}
+/** Delete a recoverable draft slot after it has been safely loaded or discarded. */
+export async function deleteDraft(id) {
+  let db = null;
+  try {
+    const release = await claim(id); if (!release) return false;
+    try {
+      db = await idb();
+      await removeSlot(db, id);
+      drafts = drafts.filter(d => d.id !== id);
+      return true;
+    } finally { release(); }
+  } catch (e) { return false; } finally { db?.close(); }
+}
 /** Take a recoverable draft out of the store (it continues in this window). Null when it is gone or open elsewhere. */
 export async function takeDraft(id) {
   let db = null;
@@ -332,7 +424,7 @@ export async function takeDraft(id) {
     } finally { release(); }
   } catch (e) { return null; } finally { db?.close(); }
 }
-export async function dropDraft(id) { await takeDraft(id); drafts = drafts.filter(d => d.id !== id); }
+export async function dropDraft(id) { await deleteDraft(id); drafts = drafts.filter(d => d.id !== id); }
 /** Put a state aside as a recoverable draft (before this window continues with another document). */
 export async function shelveDraft(value) {
   let db = null;
@@ -355,7 +447,11 @@ export async function pickDocx() {
   }
   return new Promise(resolve => {
     const inp = document.getElementById('docxIn');
-    inp.onchange = async () => { const f = inp.files[0]; inp.value = ''; resolve(f ? { buf: new Uint8Array(await f.arrayBuffer()), name: f.name } : null); };
+    let settled = false;
+    const finish = v => { if (settled) return; settled = true; inp.onchange = null; inp.removeEventListener('cancel', onCancel); resolve(v); };
+    const onCancel = () => finish(null);
+    inp.onchange = async () => { const f = inp.files[0]; inp.value = ''; finish(f ? { buf: new Uint8Array(await f.arrayBuffer()), name: f.name } : null); };
+    inp.addEventListener('cancel', onCancel, { once: true });
     inp.click();
   });
 }
@@ -393,7 +489,13 @@ export async function openTemplateFile() {
     if (!path) return null;
     text = await readTextFile(path); name = baseName(path); lastTplPath = path;
   } else {
-    const f = await new Promise(res => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.mdsab'; inp.onchange = () => res(inp.files[0] || null); inp.click(); });
+    const f = await new Promise(res => {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.mdsab';
+      let done = false; const fin = v => { if (!done) { done = true; res(v); } };
+      inp.onchange = () => fin(inp.files[0] || null);
+      inp.addEventListener('cancel', () => fin(null), { once: true });
+      inp.click();
+    });
     if (!f) return null;
     text = await f.text(); name = f.name;
   }
@@ -411,7 +513,13 @@ export async function pickMarkdown() {
     if (!path) return null;
     return { text: await readTextFile(path), name: baseName(path) };
   }
-  const f = await new Promise(res => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.md,.markdown,.txt'; inp.onchange = () => res(inp.files[0] || null); inp.click(); });
+  const f = await new Promise(res => {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.md,.markdown,.txt';
+    let done = false; const fin = v => { if (!done) { done = true; res(v); } };
+    inp.onchange = () => fin(inp.files[0] || null);
+    inp.addEventListener('cancel', () => fin(null), { once: true });
+    inp.click();
+  });
   return f ? { text: await f.text(), name: f.name } : null;
 }
 export async function saveMarkdown(text, title) {

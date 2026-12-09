@@ -21,7 +21,16 @@ async function relsOf(zip, p) {
   if (x) for (const r of x.getElementsByTagName('Relationship')) map[r.getAttribute('Id')] = { target: r.getAttribute('Target'), mode: r.getAttribute('TargetMode') };
   return map;
 }
-const resolve = t => t.startsWith('/') ? t.slice(1) : 'word/' + t.replace(/^\.\//, '');
+const resolve = t => {
+  const raw = t.startsWith('/') ? t.slice(1) : 'word/' + t.replace(/^\.\//, '');
+  const parts = [];
+  for (const p of raw.split('/')) {
+    if (!p || p === '.') continue;
+    if (p === '..') parts.pop();
+    else parts.push(p);
+  }
+  return parts.join('/');
+};
 
 /* ---------- Word equations (OMML) -> TeX ---------- */
 const FN = new Set(['sin', 'cos', 'tan', 'cot', 'tg', 'ctg', 'log', 'ln', 'lg', 'exp', 'lim', 'max', 'min', 'sup', 'inf', 'det', 'arcsin', 'arccos', 'arctan', 'sinh', 'cosh', 'tanh', 'sh', 'ch', 'th', 'arg', 'gcd', 'deg', 'dim', 'ker']);
@@ -40,7 +49,7 @@ function omText(r) {
   // Word's clipboard HTML writes the text of a run without <m:t> (directly, or in its own HTML tags)
   let s = ts.length ? ts.map(t => t.textContent).join('') : [...r.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('');
   const plain = kid(kid(r, 'm:rPr'), 'm:nor') || prop(r, 'm:rPr', 'm:sty') === 'p' && /^[A-Za-zÀ-ž]{2,}$/.test(s) && !FN.has(s);
-  if (plain && /[A-Za-zÀ-ž]/.test(s)) return `\\text{${s.replace(/[{}\\]/g, '')}}`;
+  if (plain && /[A-Za-zÀ-ž]/.test(s)) return `\\text{${s.replace(/[{}\\]/g, '').replace(/([%#&$_])/g, '\\$1').replace(/\^/g, '\\^{}')}}`;
   let out = kid(kid(r, 'm:rPr'), 'm:aln') ? '\u0001' : '';          // an alignment point of an equation system (see m:eqArr)
   for (const ch of s) out += OM_UNI[ch] ?? ch;
   return out.replace(/\b(sin|cos|tan|tg|ctg|cot|log|ln|lg|exp|lim)\b/g, '\\$1 ');
@@ -51,7 +60,12 @@ function om(el) {
   const sub = n => om(kid(el, n));
   switch (el.tagName) {
     case 'm:r': return omText(el);
-    case 'm:f': return prop(el, 'm:fPr', 'm:type') === 'lin' ? `{${sub('m:num')}}/{${sub('m:den')}}` : `\\frac{${sub('m:num')}}{${sub('m:den')}}`;
+    case 'm:f': {
+      const ty = prop(el, 'm:fPr', 'm:type');
+      if (ty === 'lin') return `{${sub('m:num')}}/{${sub('m:den')}}`;
+      if (ty === 'noBar') return `\\genfrac{}{}{0pt}{}{${sub('m:num')}}{${sub('m:den')}}`;
+      return `\\frac{${sub('m:num')}}{${sub('m:den')}}`;
+    }
     case 'm:sSup': return `{${sub('m:e')}}^{${sub('m:sup')}}`;
     case 'm:sSub': return `{${sub('m:e')}}_{${sub('m:sub')}}`;
     case 'm:sSubSup': return `{${sub('m:e')}}_{${sub('m:sub')}}^{${sub('m:sup')}}`;
@@ -63,10 +77,22 @@ function om(el) {
     }
     case 'm:d': {
       const pr = kid(el, 'm:dPr'), b = val(kid(pr, 'm:begChr'), 'm:val'), e = val(kid(pr, 'm:endChr'), 'm:val'), sep = val(kid(pr, 'm:sepChr'), 'm:val') ?? '|';
-      const items = kidsOf(el, 'm:e').map(om);
+      const es = kidsOf(el, 'm:e');
+      // Word represents binomial coefficients as parenthesized noBar fractions
+      if ((b == null || b === '(') && (e == null || e === ')') && es.length === 1) {
+        const ch = [...es[0].children].filter(x => !x.tagName.endsWith('Pr'));
+        if (ch.length === 1 && ch[0].tagName === 'm:f' && prop(ch[0], 'm:fPr', 'm:type') === 'noBar') {
+          return `\\binom{${om(kid(ch[0], 'm:num'))}}{${om(kid(ch[0], 'm:den'))}}`;
+        }
+      }
+      const items = es.map(om);
       return `\\left${FENCE(b ?? '(')} ${items.join(sep === '|' ? ' \\middle| ' : ` ${sep} `)} \\right${FENCE(e ?? ')')}`;
     }
-    case 'm:func': { const n = om(kid(el, 'm:fName')).replace(/\\text\{(\w+)\}/, '$1').trim(); return (FN.has(n) ? `\\${n} ` : n.startsWith('\\') ? n + ' ' : `\\operatorname{${n}}`) + sub('m:e'); }
+    case 'm:func': {
+      const n = om(kid(el, 'm:fName')).replace(/\\text\{(\w+)\}/, '$1').trim();
+      const op = FN.has(n) ? `\\${n} ` : (/^\{?\\/.test(n) || /[_^]/.test(n)) ? n + ' ' : `\\operatorname{${n}}`;
+      return op + sub('m:e');
+    }
     case 'm:acc': { const c = prop(el, 'm:accPr', 'm:chr') || '\u0302'; return `${ACC[c] || '\\hat'}{${sub('m:e')}}`; }
     case 'm:bar': return prop(el, 'm:barPr', 'm:pos') === 'top' ? `\\overline{${sub('m:e')}}` : `\\underline{${sub('m:e')}}`;
     case 'm:groupChr': { const c = prop(el, 'm:groupChrPr', 'm:chr') || '⏟', top = prop(el, 'm:groupChrPr', 'm:pos') === 'top'; return c === '⏞' || top ? `\\overbrace{${sub('m:e')}}` : `\\underbrace{${sub('m:e')}}`; }
@@ -238,6 +264,9 @@ export async function importDocx(buf) {
   const zip = await JSZip.loadAsync(buf);
   const docX = await readXML(zip, 'word/document.xml');
   if (!docX) throw new Error('Ez nem Word-dokumentum (.docx).');
+  if (docX.getElementsByTagName('parsererror').length || !docX.getElementsByTagName('w:body')[0]) {
+    throw new Error('A Word-dokumentum XML-tartalma sérült vagy nem olvasható.');
+  }
   const rels = await relsOf(zip, 'word/_rels/document.xml.rels');
   const { st: styles } = readStyles(await readXML(zip, 'word/styles.xml'));
   const numbering = readNumbering(await readXML(zip, 'word/numbering.xml'));
@@ -480,7 +509,7 @@ export async function importDocx(buf) {
 
   async function table(tbl) {
     report.tables++;
-    const noBorders = (() => { const b = kid(kid(tbl, 'w:tblPr'), 'w:tblBorders'); if (!b) return false; return [...b.children].every(e => ['nil', 'none'].includes(val(e))); })();
+    const noBorders = (() => { const b = kid(kid(tbl, 'w:tblPr'), 'w:tblBorders'); if (!b || !b.children.length) return false; return [...b.children].every(e => ['nil', 'none'].includes(val(e))); })();
     const rows = [], origin = {};                              // origin[col] = the cell a vertical merge continues
     for (const tr of kidsOf(tbl, 'w:tr')) {
       const cells = []; let col = 0;

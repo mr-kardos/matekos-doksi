@@ -44,11 +44,11 @@ export function lookAtDom(el, bold = false) {
 /** Formatting a new formula takes over: the marks in effect at the cursor (bold, colour, size, font…). */
 export const marksAt = state => (state.storedMarks || state.selection.$from.marks()).filter(m => !['link', 'code'].includes(m.type.name));
 const TEX_ENVS = 'align|alignat|aligned|flalign|eqnarray|gather|gathered|multline|equation|split|cases|array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix';
-const DOLLAR_RE = new RegExp(String.raw`(\\?)\$\$([^$]+?)\$\$|(\\?)\$([^$\s](?:[^$]*?[^$\s\\])?)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]|\\begin\{((?:${TEX_ENVS})\*?)\}([\s\S]+?)\\end\{\7\}`, 'g');
+const DOLLAR_RE = new RegExp(String.raw`(\\?)\$\$([^$]+?)\$\$|(\\?)\$([^$\s](?:[^$]*?[^$\s\\])?)\$(?!\d)|\\\((.+?)\\\)|\\\[(.+?)\\\]|\\begin\{((?:${TEX_ENVS})\*?)\}([\s\S]+?)\\end\{\7\}`, 'g');
 /** A pasted LaTeX environment -> the TeX of one formula: numbered document environments (align, gather, equation…)
  *  become their in-formula forms (aligned, gathered), without numbers and labels; the others stay as they are. */
 export function envToTeX(env, body) {
-  const b = body.replace(/\\(label|tag)\{[^{}]*\}|\\(nonumber|notag)\b/g, '').trim(), name = env.replace(/\*$/, '');
+  const b = body.replace(/\\(?:label|tag\*?)\{[^{}]*\}|\\(nonumber|notag)\b/g, '').trim(), name = env.replace(/\*$/, '');
   if (/^(align|alignat|flalign|eqnarray)$/.test(name)) return `\\begin{aligned}${name === 'alignat' ? b.replace(/^\{\d+\}/, '') : b}\\end{aligned}`;
   if (/^(gather|multline)$/.test(name)) return `\\begin{gathered}${b}\\end{gathered}`;
   if (name === 'equation') return b;
@@ -228,7 +228,7 @@ export const MathNode = Node.create({
             display = false; start = from - (m[1].length + 1);
           }
           const tex = display ? m[1].trim() : m[1];
-          const tr = view.state.tr.replaceWith(start, to, type.create({ tex, display, wrap: true }, null, $from.marks()));
+          const tr = view.state.tr.replaceWith(start, to, type.create({ tex, display, wrap: true }, null, marksAt(view.state)));
           tr.setSelection(TextSelection.create(tr.doc, start + 1));
           view.dispatch(tr.scrollIntoView());
           return true;
@@ -255,9 +255,10 @@ export const MathNode = Node.create({
             const $p = sel.$from;
             if (!$p.parent.isTextblock) return ext.options.onPreview(null);
             const before = $p.parent.textBetween(0, $p.parentOffset, undefined, '\ufffc');
-            const m = before.match(/(?:^|[^\\$])\$\$?([^$\s\ufffc][^$\ufffc]*)$/);
-            if (!m) return ext.options.onPreview(null);
-            ext.options.onPreview({ tex: m[1], coords: view.coordsAtPos(sel.from) });
+            const m = before.match(/(?:^|[^\\$])(?:\$\$\s*([^$\ufffc]+)|\$([^$\s\ufffc][^$\ufffc]*))$/);
+            const tex = m ? (m[1] ?? m[2] ?? '').trim() : '';
+            if (!tex) return ext.options.onPreview(null);
+            ext.options.onPreview({ tex, coords: view.coordsAtPos(sel.from) });
           },
           destroy() { ext.options.onPreview && ext.options.onPreview(null); }
         };

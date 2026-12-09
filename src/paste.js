@@ -12,13 +12,21 @@ const mathSpan = (tex, display) => `<span data-tex="${escA(tex)}" data-display="
 
 /* ---------- formulas in pasted HTML ---------- */
 const M_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
-const ENT = { nbsp: ' ', lt: '&lt;', gt: '&gt;', amp: '&amp;', quot: '&quot;', apos: '&apos;' };
+const XML_ENT = new Set(['lt', 'gt', 'amp', 'quot', 'apos']);
+function decodeEntity(t, n) {
+  if (XML_ENT.has(n)) return t;
+  if (n === 'nbsp') return '\u00a0';
+  const doc = new DOMParser().parseFromString(`<!doctype html><body>${t}</body>`, 'text/html');
+  const v = doc.body.textContent;
+  if (!v || v === t) return t;
+  return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
 /** Word puts its equations on the clipboard as OMML in a conditional comment (and a picture for other programs). */
 export function wordEquationToTeX(frag) {
   let x = frag.replace(/<(?!\/?m:)[^>]*>/g, '');                                 // Word's own HTML tags inside the equation
   x = x.replace(/<(m:[\w]+)([^>]*?)(\/?)>/g, (t, name, attrs, end) =>          // unquoted attribute values: quoted
     `<${name}${attrs.replace(/(\s[\w:-]+)=([^\s"'>/]+)/g, '$1="$2"')}${end}>`);
-  x = x.replace(/&(\w+);/g, (t, n) => ENT[n] ?? t).replace(/&(?!(?:lt|gt|amp|quot|apos|#\d+|#x[\da-f]+);)/gi, '&amp;');
+  x = x.replace(/&([a-zA-Z]\w+);/g, decodeEntity).replace(/&(?!(?:lt|gt|amp|quot|apos|#\d+|#x[\da-f]+);)/gi, '&amp;');
   const d = new DOMParser().parseFromString(`<r xmlns:m="${M_NS}">${x}</r>`, 'application/xml');
   if (d.getElementsByTagName('parsererror').length) return '';
   return [...d.documentElement.children].filter(c => /^m:oMath(Para)?$/.test(c.tagName)).map(ommlToTeX).filter(Boolean).join(' \\quad ');
@@ -120,10 +128,10 @@ export function mathmlToTeX(el) {
     if (!e) return '';
     const k = [...e.children], all = () => k.map(m).join(''), txt = e.textContent.trim();
     switch (e.localName) {
-      case 'mi': return txt.length > 1 ? (MML_FN.test(txt) ? `\\${txt} ` : `\\mathrm{${txt}}`) : uniToTeX(txt);
+      case 'mi': return [...txt].length > 1 ? (MML_FN.test(txt) ? `\\${txt} ` : `\\mathrm{${txt}}`) : uniToTeX(txt);
       case 'mn': return txt;
       case 'mo': return uniToTeX(txt) + (/^[a-z]{2,}$/i.test(txt) ? ' ' : '');
-      case 'mtext': return txt ? `\\text{${txt.replace(/[{}\\]/g, '')}}` : '';
+      case 'mtext': return txt ? `\\text{${txt.replace(/[{}\\]/g, '').replace(/([%#&$_])/g, '\\$1').replace(/\^/g, '\\^{}')}}` : '';
       case 'mspace': return '\\,';
       case 'msup': return `{${m(k[0])}}^{${m(k[1])}}`;
       case 'msub': return `{${m(k[0])}}_{${m(k[1])}}`;
@@ -157,11 +165,41 @@ const MATH_WRAP = /^MJX-CONTAINER\b|\b(katex|MathJax|MathJax_Display|mwe-math-el
 const BLOCK = /^(P|DIV|H[1-6]|LI|BLOCKQUOTE|PRE|SECTION|ARTICLE|HEADER|FOOTER|DT|DD|TR|TD|TH)$/;
 const SKIP = /^(SCRIPT|STYLE|HEAD|TITLE|META|LINK|NOSCRIPT|IMG|PICTURE|SVG|OBJECT|IFRAME|COLGROUP|COL)$/i;
 
+const VALID_NUM = new Set(['decimal', 'decimal-paren', 'lower-alpha', 'upper-alpha', 'lower-roman', 'upper-roman']);
+const SAFE_HREF = /^(https?:|mailto:)/i;
+const SAFE_IMG_DATA = /^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i;
+/** Sanitize an internal ProseMirror clipboard slice so external ProseMirror/crafted HTML cannot smuggle scripts, external images, or CSS injection. */
+function sanitizeInternalSlice(body) {
+  let dirty = false;
+  for (const bad of [...body.querySelectorAll('script,style,iframe,object,embed,link,meta,base,form,template,noscript')]) { bad.remove(); dirty = true; }
+  for (const el of [...body.querySelectorAll('*')]) {
+    if (el.tagName === 'SVG' && !el.closest('.math')) { el.remove(); dirty = true; continue; }
+    for (const a of [...el.attributes]) {
+      const n = a.name.toLowerCase();
+      if (n.startsWith('on') || n === 'srcdoc') { el.removeAttribute(a.name); dirty = true; }
+      else if (n === 'href' && !SAFE_HREF.test(a.value.trim())) { el.removeAttribute(a.name); dirty = true; }
+      else if (n === 'data-num' && !VALID_NUM.has(a.value)) { el.removeAttribute(a.name); dirty = true; }
+    }
+    if (el.tagName === 'IMG') {
+      const src = (el.getAttribute('src') || '').trim();
+      if (!SAFE_IMG_DATA.test(src)) { el.remove(); dirty = true; continue; }
+    }
+    if (el.hasAttribute('style')) {
+      const st = el.getAttribute('style') || '';
+      if (/url\s*\(|expression\s*\(|@import|behavior\s*:|[<>]/i.test(st)) {
+        const safe = st.split(';').map(p => p.trim()).filter(p => p && !/url\s*\(|expression\s*\(|@import|behavior\s*:|[<>]/i.test(p)).join(';');
+        if (safe) el.setAttribute('style', safe); else el.removeAttribute('style');
+        dirty = true;
+      }
+    }
+  }
+  return dirty;
+}
 /** Numbering style of a list from its first number as Word wrote it ("a)", "1)", "I.", …); null = 1. 2. 3. */
 function numStyleOf(sym) {
   if (/^\d+\)$/.test(sym)) return 'decimal-paren';
-  if (/^[ivxlcdm]+[.)]$/.test(sym)) return 'lower-roman';
-  if (/^[IVXLCDM]+[.)]$/.test(sym)) return 'upper-roman';
+  if (/^(?:i|[ivxlcdm]{2,})\.$|^[ivxlcdm]{2,}\)$/.test(sym)) return 'lower-roman';
+  if (/^(?:I|[IVXLCDM]{2,})\.$|^[IVXLCDM]{2,}\)$/.test(sym)) return 'upper-roman';
   if (/^[a-z][.)]$/.test(sym)) return 'lower-alpha';
   if (/^[A-Z][.)]$/.test(sym)) return 'upper-alpha';
   return null;
@@ -189,8 +227,12 @@ function wordLists(body) {
 /** opts.mathType: the TeX of the MathType objects of the copied text, in order (see rtfEquations) – without it they
  *  arrive as a marked formula (a boxed question mark) instead of disappearing. */
 export function cleanPastedHTML(html, opts = {}) {
-  if (/data-pm-slice/.test(html)) return html;                // copied inside the app: keep it as it is
   const d = new DOMParser().parseFromString(html, 'text/html');
+  // copied inside the app: only trust when a real element carries data-pm-slice (never a comment/text) and sanitize unsafe nodes/attrs
+  if (d.body.querySelector('[data-pm-slice]')) {
+    const changed = sanitizeInternalSlice(d.body);
+    return changed ? d.body.innerHTML : html;
+  }
   wordComments(d, opts.mathType);
   wordLists(d.body);
   /** Blocks of `n` go to `out` (HTML strings); `buf.s` is the paragraph being collected, `buf.tag` its tag (p / h1–h3). */
@@ -224,7 +266,7 @@ export function cleanPastedHTML(html, opts = {}) {
       if (c.tagName === 'U' || (cs && /underline/.test(cs.textDecoration || cs.textDecorationLine || ''))) s2.u = true;
       if (c.tagName === 'SUP' || va === 'super') { s2.sup = true; s2.sub = false; }
       if (c.tagName === 'SUB' || va === 'sub') { s2.sub = true; s2.sup = false; }
-      if (c.tagName === 'A' && c.getAttribute('href')) s2.a = c.getAttribute('href');
+      if (c.tagName === 'A' && c.getAttribute('href') && SAFE_HREF.test(c.getAttribute('href').trim())) s2.a = c.getAttribute('href').trim();
       if (c.tagName === 'UL' || c.tagName === 'OL') {                    // a list stays a list, with its levels
         flush();
         const items = [];
@@ -233,7 +275,7 @@ export function cleanPastedHTML(html, opts = {}) {
           if (li.tagName === 'LI') { const io = item(li); if (!io.length || !io[0].startsWith('<p>')) io.unshift('<p></p>'); items.push(io); }
           else if (li.tagName === 'UL' || li.tagName === 'OL') { const io = item({ childNodes: [li] }); if (items.length) items[items.length - 1].push(...io); else items.push(['<p></p>', ...io]); }
         }
-        const tag = c.tagName.toLowerCase(), ns = tag === 'ol' && c.getAttribute('data-num');
+        const tag = c.tagName.toLowerCase(), rawNs = tag === 'ol' && c.getAttribute('data-num'), ns = VALID_NUM.has(rawNs) ? rawNs : null;
         if (items.length) out.push(`<${tag}${ns ? ` data-num="${ns}"` : ''}>${items.map(io => '<li>' + io.join('') + '</li>').join('')}</${tag}>`);
         continue;
       }
