@@ -1,4 +1,4 @@
-# Matekos Doksi 1.4.1
+# Matekos Doksi 1.4.2
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**
@@ -253,6 +253,14 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
   * layout & pictures: fixed cursor/line-jump glitches when typing spaces, added a range-selection highlight and
     Word-style paragraph anchor icon for freely placed pictures, tightened bottom-line pagination consistency, and
     preserved relative indents on paragraphs wrapped beside pictures.
+
+* 1.4.2:
+  * typing & Lektor mode: fixed trailing-space caret shift via an `includes('')` guard in `src/editor/symbolSpacing.js`,
+    and lowered the Lektor-mode space dot by adjusting `Doksi Space` font metrics;
+  * pictures: changed the paragraph anchor icon for freely placed pictures to red;
+  * hanging indentation: stopped auto-adding left indent when setting a hanging indent, started the first line at the
+    left margin when left indent is 0, and updated Lektor-mode hanging/left indent labels to display cleanly on
+    single-line and multiline paragraphs.
 
 ## File format
 
