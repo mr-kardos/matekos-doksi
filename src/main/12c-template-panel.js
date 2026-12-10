@@ -246,11 +246,9 @@ function onPanelInput(e) {
   if (el.dataset && (el.dataset.flkind || el.dataset.flval)) {          // style: first line indent / hanging indent
     const key = el.dataset.flkind || el.dataset.flval, st = tpl.styles[key], card = el.closest('.stcard');
     const kind = card.querySelector('[data-flkind]').value, v = Math.min(5, Math.max(0, parseFloat(String(card.querySelector('[data-flval]').value).replace(',', '.')) || 0));
-    const oldHang = +st.firstLine < 0 ? -st.firstLine : 0, base = Math.max(0, (+st.indentLeft || 0) - oldHang);
-    if (kind === 'none' || !v) { st.firstLine = 0; st.indentLeft = base; }
-    else if (kind === 'first') { st.firstLine = v; st.indentLeft = base; }
-    else { st.firstLine = -v; st.indentLeft = base + v; }
-    const il = card.querySelector(`[data-k="styles.${key}.indentLeft"]`); if (il) il.value = st.indentLeft;
+    if (kind === 'none' || !v) st.firstLine = 0;
+    else if (kind === 'first') st.firstLine = v;
+    else st.firstLine = -v;
     tplChanged(); return;
   }
   const k = el.dataset && el.dataset.k; if (!k) return;

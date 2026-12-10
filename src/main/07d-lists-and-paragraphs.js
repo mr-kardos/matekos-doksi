@@ -165,12 +165,11 @@ function applyFirstLine() {
   state.doc.nodesBetween(from, to, (n, pos) => {
     if (n.type.name !== 'paragraph' && n.type.name !== 'heading') return;
     const inList = state.doc.resolve(pos).parent.type.name === 'listItem', a = n.attrs;
-    const oldHang = a.firstLine < 0 ? -a.firstLine : 0, base = Math.max(0, (a.indentLeft || 0) - oldHang) || null;
     let na;
-    if (kind === 'none' || !v) na = { firstLine: null, hang: null, indentLeft: base };
-    else if (kind === 'first') na = { firstLine: v, hang: null, indentLeft: base };
-    else if (inList && n.type.name === 'paragraph') na = { hang: v, firstLine: null, indentLeft: base };   // list: more room after the symbol
-    else na = { firstLine: -v, hang: null, indentLeft: (base || 0) + v };
+    if (kind === 'none' || !v) na = { firstLine: null, hang: null };
+    else if (kind === 'first') na = { firstLine: v, hang: null };
+    else if (inList && n.type.name === 'paragraph') na = { hang: v, firstLine: null };   // list: more room after the symbol
+    else na = { firstLine: -v, hang: null };
     tr.setNodeMarkup(pos, undefined, { ...a, ...na });
   });
   ed.view.dispatch(tr);

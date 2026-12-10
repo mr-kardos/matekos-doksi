@@ -419,6 +419,8 @@ span.tab[data-leader="line"]{ height:0; vertical-align:.2em; border-bottom:.8px 
 #marksLayer .mk-cb.h{ height:0; border-top:1.4px dashed #00b140; }
 #marksLayer .mk-cb.v{ width:0; border-left:1.4px dashed #00b140; }
 #marksLayer .mk-ind{ transform:translateY(-50%); opacity:.9; }
+#marksLayer .mk-ind.noline{ border-top:none; }
+#marksLayer .mk-ind.noline::after{ display:none; }
 #marksLayer .mk-ind.lft i{ left:auto; right:calc(100% + 4px); top:-6px; transform:none; }
 #marksLayer .mk-ind.lft.fl i{ right:calc(100% + 4px); }
 #marksLayer .mk-ind.rgt i{ left:calc(100% + 4px); right:auto; top:-6px; transform:none; }
@@ -856,10 +858,10 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 /* MS Word-style anchor icon in the left margin next to a wrapped/pinned picture's anchor paragraph */
 #picAnchors{ --inv:1; position:absolute; left:0; top:0; z-index:7; pointer-events:none; }
 #picAnchors .pic-anchor{ position:absolute; width:calc(18px*var(--inv)); height:calc(18px*var(--inv)); padding:0; border:0; border-radius:calc(4px*var(--inv));
-  background:rgba(47,111,219,.10); color:#2f6fdb; display:grid; place-items:center; cursor:pointer; pointer-events:auto;
+  background:rgba(218,41,28,.12); color:#da291c; display:grid; place-items:center; cursor:pointer; pointer-events:auto;
   transition:background .12s, color .12s; }
-#picAnchors .pic-anchor:hover, #picAnchors .pic-anchor.on{ background:#2f6fdb; color:#fff; box-shadow:0 1px 4px rgba(47,111,219,.35); }
-#picAnchors .pic-anchor.in-sel{ background:#da291c; color:#fff; box-shadow:0 1px 4px rgba(218,41,28,.35); }
+#picAnchors .pic-anchor:hover, #picAnchors .pic-anchor.on{ background:#da291c; color:#fff; box-shadow:0 1px 4px rgba(218,41,28,.35); }
+#picAnchors .pic-anchor.in-sel{ background:#b71c1c; color:#fff; box-shadow:0 1px 4px rgba(183,28,28,.45); }
 #picAnchors .pic-anchor svg{ width:calc(13px*var(--inv)); height:calc(13px*var(--inv)); display:block; }
 #picAnchors .pic-anchor .pa-cnt{ position:absolute; right:calc(-4px*var(--inv)); bottom:calc(-4px*var(--inv)); min-width:calc(12px*var(--inv)); height:calc(12px*var(--inv));
-  padding:0 calc(2px*var(--inv)); border-radius:99px; background:#da291c; color:#fff; font:700 calc(8.5px*var(--inv))/calc(12px*var(--inv)) var(--ui); text-align:center; }
+  padding:0 calc(2px*var(--inv)); border-radius:99px; background:#b71c1c; color:#fff; border:calc(1px*var(--inv)) solid #fff; font:700 calc(8.5px*var(--inv))/calc(12px*var(--inv)) var(--ui); text-align:center; }

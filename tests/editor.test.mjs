@@ -214,3 +214,18 @@ test('pinned/wrapped picture gets .pic-in-sel when spanned by a text selection a
   ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, 2, 10)));
   assert.equal(imgWrap().classList.contains('pic-in-sel'), false, 'range selection excluding image clears .pic-in-sel');
 });
+
+test('ParaFormat hanging indent sets --pl and negative text-indent without modifying indentLeft', () => {
+  ed.commands.setContent({
+    type: 'doc',
+    content: [{ type: 'paragraph', attrs: { firstLine: -1.5 }, content: [{ type: 'text', text: 'Függő bekezdés' }] }]
+  });
+  const html = ed.getHTML();
+  assert.match(html, /data-fl="-1\.5"/);
+  assert.match(html, /text-indent:\s*-1\.5cm/);
+  assert.match(html, /--pl:\s*1\.5cm/);
+  assert.doesNotMatch(html, /data-il=/, 'indentLeft is not added automatically');
+  ed.commands.setContent(html);
+  assert.equal(first().attrs.firstLine, -1.5);
+  assert.equal(first().attrs.indentLeft, null);
+});

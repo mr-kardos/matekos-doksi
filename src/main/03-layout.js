@@ -399,8 +399,11 @@ function getHFOverflow() {
 function styleCSS() {
   const fam = f => { const sf = safeCssFam(f); return sf ? `${familyCSS(sf)}, var(--doc-font)` : 'var(--doc-font)'; };
   const type = s => `font-family:${fam(s.font)};font-size:${+s.size || 12}pt;color:${safeCssCol(s.color)};font-weight:${s.bold ? 700 : 400};font-style:${s.italic ? 'italic' : 'normal'};text-decoration:${s.underline ? 'underline' : 'none'};letter-spacing:${+s.letter ? (+s.letter) + 'pt' : 'normal'};`;
-  const para = s => `${s.shade ? `--style-shade:${safeCssCol(s.shade, 'transparent')};` : ''}text-align:${safeCssAlign(s.align)};line-height:${+s.line || 1.25};--sb:${+s.spaceBefore || 0}pt;--sa:${+s.spaceAfter || 0}pt;`
-    + `margin-left:${+s.indentLeft || 0}cm;margin-right:${+s.indentRight || 0}cm;text-indent:${+s.firstLine || 0}cm;`;
+  const para = s => {
+    const fl = +s.firstLine || 0;
+    return `${s.shade ? `--style-shade:${safeCssCol(s.shade, 'transparent')};` : ''}text-align:${safeCssAlign(s.align)};line-height:${+s.line || 1.25};--sb:${+s.spaceBefore || 0}pt;--sa:${+s.spaceAfter || 0}pt;`
+      + `margin-left:${+s.indentLeft || 0}cm;margin-right:${+s.indentRight || 0}cm;text-indent:${fl}cm;--pl:${fl < 0 ? -fl : 0}cm;`;
+  };
   const st = tpl.styles;
   let css = `.docbody p{${type(st.p)}}\n.docbody > p{${para(st.p)}}\n.docbody li > p{text-align:${safeCssAlign(st.p.align)};line-height:${+st.p.line || 1.25};}\n`;
   for (const k of ['h1', 'h2', 'h3']) css += `.docbody ${k}{${type(st[k])}${para(st[k])}}\n`;

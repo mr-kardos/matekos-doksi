@@ -17,6 +17,9 @@ test('spaces beside relations, operations and after function names get TeX width
 test('ordinary prose keeps its spaces', () => {
   assert.deepEqual(kinds('Ez egy mondat – gondolatjellel, x-szel.'), []);
   assert.deepEqual(kinds('a katalógus x'), []);                   // "log" inside a word is not a function name
+  assert.deepEqual(kinds(' '), []);                              // single space must not match REL.includes('')
+  assert.deepEqual(kinds('aa a   '), []);                        // trailing spaces must never get .msp-rel
+  assert.deepEqual(kinds('  hello  '), []);                      // leading and trailing spaces stay normal
 });
 test('unspaced math operators in normal text get TeX margins without doubling spaces or affecting unary signs', () => {
   // unspaced relations and binary operators

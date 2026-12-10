@@ -117,9 +117,13 @@ function makeWriter(opts) {
       const plain = plainText || `\\texorpdfstring{${body}}{${escTeX((n.content || []).map(c => c.type === 'math' ? (c.attrs?.tex || '') : (c.text || '')).join(' ').trim())}}`;
       return `\\${cmd}*{${body}}\n\\addcontentsline{toc}{${cmd}}{${plain}}\n`;
     }
+    const il = !inCell && n.attrs && +n.attrs.indentLeft > 0 ? +n.attrs.indentLeft : 0;
+    const fl = !inCell && n.attrs && +n.attrs.firstLine ? +n.attrs.firstLine : 0;
+    const indPre = (il ? `\\leftskip=${il}cm ` : '') + (fl < 0 ? `\\hangindent=${-fl}cm \\hangafter=1 ` : fl > 0 ? `\\hspace*{${fl}cm}` : '');
     if (al === 'center') return `\\begin{center}\n${body}\n\\end{center}\n`;
     if (al === 'right') return `\\begin{flushright}\n${body}\n\\end{flushright}\n`;
-    if (al === 'left') return `{\\raggedright ${body}\\par}\n`;
+    if (al === 'left') return `{\\raggedright ${indPre}${body}\\par}\n`;
+    if (indPre) return `{${indPre}${body}\\par}\n`;
     return body + '\n';
   }
   function list(n, start, sty, inCell = false) {

@@ -93,3 +93,16 @@ test('LaTeX fixes ghost list items, cell line breaks, 2D merged cells, symbols, 
   assert.ok(b.includes('\\cellcolor[HTML]{E3F2FD}'), 'table cell shading exported');
   assert.ok(b.includes('\\multicolumn{2}{|c|}{} & R2C3'), '2D merged cell uses \\multicolumn on covered row');
 });
+
+test('LaTeX exports paragraph hanging indent with and without left indent', () => {
+  const r = exportLatex({
+    type: 'doc',
+    content: [
+      { type: 'paragraph', attrs: { firstLine: -1.5 }, content: [tx('Csak függő')] },
+      { type: 'paragraph', attrs: { indentLeft: 1, firstLine: -1.5 }, content: [tx('Bal és függő')] }
+    ]
+  }, 't');
+  const b = body(r);
+  assert.ok(b.includes('{\\hangindent=1.5cm \\hangafter=1 Csak függő\\par}'), 'hanging without leftIndent');
+  assert.ok(b.includes('{\\leftskip=1cm \\hangindent=1.5cm \\hangafter=1 Bal és függő\\par}'), 'hanging with leftIndent');
+});

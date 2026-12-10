@@ -365,3 +365,63 @@ test('computeWrapShift preserves relative left, first-line, hanging, list, and r
   assert.equal(rightBlocks[0].cbR - sRight, 400, 'normal right edge meets image edge');
   assert.equal(rightBlocks[1].cbR - sRight, 360, 'right-indented paragraph preserves 40px relative right indent');
 });
+
+test('marks.js renders hanging indent label-only on 1 line, line-2 dashed on multiline, and left-indent on line 1 when both set', () => {
+  const stack = document.getElementById('stack');
+  const layer = document.getElementById('layer');
+  const runHang = ({ ml = 0, hangPx = 38, lineRects }) => {
+    const edDom = document.createElement('div');
+    const p = document.createElement('p');
+    p.textContent = 'Teszt szöveg';
+    if (ml) p.style.marginLeft = ml + 'px';
+    p.style.paddingLeft = hangPx + 'px';
+    p.style.textIndent = -hangPx + 'px';
+    p.style.lineHeight = '20px';
+    edDom.appendChild(p);
+    document.body.appendChild(edDom);
+    stack.getBoundingClientRect = () => rect(0, 0, 800, 1100);
+    edDom.getBoundingClientRect = () => rect(100, 50, 600, 900);
+    p.getBoundingClientRect = () => rect(100 + ml, 50, 600 - ml, lineRects.length * 20);
+    const orig = Range.prototype.getClientRects;
+    Range.prototype.getClientRects = () => lineRects;
+    drawMarks(layer, edDom, stack, 1, null, f => f, true, { text: false, para: true, math: false });
+    Range.prototype.getClientRects = orig;
+    edDom.remove();
+    return [...layer.querySelectorAll('.mk-ind')].map(el => ({
+      cls: el.className,
+      left: parseFloat(el.style.left),
+      top: parseFloat(el.style.top),
+      width: parseFloat(el.style.width),
+      label: el.querySelector('i')?.textContent || ''
+    }));
+  };
+
+  // 1-line hanging paragraph with leftIndent = 0 -> label only (.noline), width 0, no dashed line
+  const oneLine = runHang({ ml: 0, hangPx: 38, lineRects: [rect(100, 50, 120, 20)] });
+  assert.equal(oneLine.length, 1);
+  assert.ok(oneLine[0].cls.includes('noline'), '1-line hanging has .noline class');
+  assert.equal(oneLine[0].width, 0, '1-line hanging has 0px dashed width');
+  assert.match(oneLine[0].label, /^függő /);
+
+  // Multiline hanging paragraph with leftIndent = 0 -> label + dashed line on line 2 ONLY (top = 80)
+  const multi = runHang({ ml: 0, hangPx: 38, lineRects: [rect(100, 50, 500, 20), rect(138, 70, 400, 20), rect(138, 90, 200, 20)] });
+  assert.equal(multi.length, 1, 'multiline hanging draws only on line 2, not line 1 or 3');
+  assert.ok(!multi[0].cls.includes('noline'), 'multiline hanging draws dashed line');
+  assert.equal(multi[0].left, 100);
+  assert.equal(multi[0].top, 80, 'positioned at line 2 midpoint');
+  assert.equal(multi[0].width, 38);
+  assert.match(multi[0].label, /^függő /);
+
+  // Multiline hanging paragraph with leftIndent > 0 -> left indent on line 1 (top = 60), hanging on line 2 (top = 80)
+  const both = runHang({ ml: 40, hangPx: 38, lineRects: [rect(140, 50, 460, 20), rect(178, 70, 360, 20)] });
+  assert.equal(both.length, 2);
+  const leftInd = both.find(x => x.label.startsWith('behúzás'));
+  const hangInd = both.find(x => x.label.startsWith('függő'));
+  assert.ok(leftInd && hangInd);
+  assert.equal(leftInd.top, 60, 'left indent on line 1');
+  assert.equal(leftInd.left, 100);
+  assert.equal(leftInd.width, 40);
+  assert.equal(hangInd.top, 80, 'hanging indent on line 2');
+  assert.equal(hangInd.left, 140);
+  assert.equal(hangInd.width, 38);
+});

@@ -91,13 +91,19 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
       // a list item's first line hangs too: the room of its symbol up to the text
       const listFirst = !hang && b.parentElement && b.parentElement.tagName === 'LI' && b.parentElement.firstElementChild === b;
       const lmEl = listFirst ? b.querySelector(':scope > .lm:not(.lm-up)') : null, lr = lmEl && lmEl.getBoundingClientRect();
-      // a left indent goes to the second line when the first one hangs (or just below it, in a one-line paragraph)
-      const hangRow = ti < -0.5 || hang > 0 || !!(lr && lr.width > 1);
-      const mlY = hangRow && second ? mid2 : mid;
+      // a list item's left indent goes to the second line when its first line hangs; a hanging paragraph keeps left indent on line 1
+      const paraHang = ti < -0.5;
+      const listHangRow = hang > 0 || !!(lr && lr.width > 1);
+      const mlY = listHangRow && second ? mid2 : mid;
       const segs = [];
       if (ml > 0.5) segs.push({ cls: 'lft', x: X(br.left) - ml, y: mlY, w: ml, t: `behúzás ${cm(ml)}` });
       if (mr > 0.5) segs.push({ cls: 'rgt', x: X(br.right), y: mid, w: mr, t: `jobb behúzás ${cm(mr)}` });
-      if (Math.abs(ti) > 0.5) segs.push({ cls: 'lft fl', x: X(br.left) + pl + Math.min(0, ti), y: mid, w: Math.abs(ti), t: `${ti < 0 ? 'függő ' : 'első sor '}${cm(Math.abs(ti))}` });
+      if (ti > 0.5) segs.push({ cls: 'lft fl', x: X(br.left) + pl, y: mid, w: ti, t: `első sor ${cm(ti)}` });
+      if (paraHang) {
+        const hw = Math.abs(ti);
+        if (second) segs.push({ cls: 'lft fl', x: X(br.left), y: mid2, w: hw, t: `függő ${cm(hw)}` });
+        else segs.push({ cls: 'lft fl noline', x: X(br.left), y: mid, w: 0, t: `függő ${cm(hw)}` });
+      }
       if (hang > 0) segs.push({ cls: 'lft fl', x: X(br.left), y: mid2, w: pl, t: `függő ${cm(pl)}` });
       if (lr && lr.width > 1) segs.push({ cls: 'lft fl', x: X(lr.left), y: mid, w: lr.width / scale, t: `függő ${cm(lr.width / scale)}` });
       // indents in the same row on the same side: their values in one label (at the leftmost / rightmost one), so the

@@ -84,7 +84,7 @@ function makeSpaceFonts(k) {
   spaceFaces.length = 0;
   for (const [kind, em] of Object.entries(SPACE_KINDS)) {
     const w = Math.round(em * 1000 * k);
-    const f = new Font({ familyName: 'Doksi Space ' + kind, styleName: 'Regular', unitsPerEm: 1000, ascender: 700, descender: -200,
+    const f = new Font({ familyName: 'Doksi Space ' + kind, styleName: 'Regular', unitsPerEm: 1000, ascender: 1069, descender: -268,
       glyphs: [new Glyph({ name: '.notdef', unicode: 0, advanceWidth: w, path: new Path() }), new Glyph({ name: 'space', unicode: 32, advanceWidth: w, path: new Path() }), new Glyph({ name: 'nbsp', unicode: 0xa0, advanceWidth: w, path: new Path() })] });
     try { const ff = new FontFace('Doksi Space ' + kind, f.toArrayBuffer()); document.fonts.add(ff); ff.load().catch(() => null); spaceFaces.push(ff); } catch (e) { /* the text font's space stays */ }
   }

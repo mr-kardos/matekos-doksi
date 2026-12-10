@@ -436,10 +436,15 @@ export async function importDocx(buf) {
       const L = cm(ind.getAttribute('w:left') ?? ind.getAttribute('w:start') ?? 0), R = cm(ind.getAttribute('w:right') ?? ind.getAttribute('w:end') ?? 0);
       const first = cm(ind.getAttribute('w:firstLine') ?? 0), hang = cm(ind.getAttribute('w:hanging') ?? 0);
       const steps = v => Math.max(1, Math.round(v / STEP)) * STEP;
-      if (L > 0.1) attrs.indentLeft = round2(steps(L));
+      if (hang > 0.1) {
+        const baseL = Math.max(0, L - hang);
+        if (baseL > 0.1) attrs.indentLeft = round2(steps(baseL));
+        attrs.firstLine = -STEP;
+      } else {
+        if (L > 0.1) attrs.indentLeft = round2(steps(L));
+        if (first > 0.1) attrs.firstLine = STEP;
+      }
       if (R > 0.1) attrs.indentRight = round2(steps(R));
-      if (first > 0.1) attrs.firstLine = STEP;
-      else if (hang > 0.1) { attrs.firstLine = -STEP; attrs.indentLeft = Math.max(attrs.indentLeft || 0, STEP); }
     }
     let content = await inlines(p, sty && sty.size);
     // pictures anchored to the paragraph: at its start (Word measures their offset from the top of the paragraph);

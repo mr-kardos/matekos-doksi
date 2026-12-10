@@ -487,3 +487,187 @@ test('desktop-only Hungarian message on browser Save and Home live draft refresh
   assert.ok(await visible('#homeResume'), '#homeResume visible after returning to Home');
   noErrors('desktop-only save and home');
 });
+
+test('v1.4.2 fixes: space caret stability, red picture anchor, and paragraph hanging indent + Lektor mode', async () => {
+  // Start a clean document from Home
+  await page.click('#homeNew');
+  await page.waitForTimeout(600);
+  // Enable Lektor mode
+  await page.evaluate(() => {
+    const b = document.querySelector('[data-cmd="marks"]');
+    if (b && !b.classList.contains('on')) b.click();
+  });
+  await page.waitForTimeout(250);
+
+  // 1. Space caret & Lektor space dot vertical stability
+  await page.evaluate(() => { window.mdoksi.editor.commands.setContent('<p></p>'); window.mdoksi.editor.commands.focus('end'); });
+  await page.keyboard.type('aa a');
+  await page.waitForTimeout(200);
+  const beforeSp = await page.evaluate(() => {
+    const v = window.mdoksi.editor.view;
+    const c = v.coordsAtPos(v.state.selection.from);
+    return { top: c.top, bottom: c.bottom, h: c.bottom - c.top };
+  });
+  await page.keyboard.type('   ');
+  await page.waitForTimeout(250);
+  const afterSp = await page.evaluate(() => {
+    const v = window.mdoksi.editor.view;
+    const c = v.coordsAtPos(v.state.selection.from);
+    const mspCount = v.dom.querySelectorAll('.msp-rel,.msp-bin,.msp-op').length;
+    const dotTops = [...document.querySelectorAll('#marksLayer .mk-sp')].map(el => parseFloat(el.style.top));
+    return { top: c.top, bottom: c.bottom, h: c.bottom - c.top, mspCount, dotTops };
+  });
+  assert.equal(afterSp.mspCount, 0, 'trailing spaces in prose must not be wrapped in .msp-*');
+  assert.ok(Math.abs(afterSp.top - beforeSp.top) < 1, `caret top must not shift on Space (${beforeSp.top} vs ${afterSp.top})`);
+  assert.ok(Math.abs(afterSp.h - beforeSp.h) < 1, `caret height must not shrink on Space (${beforeSp.h} vs ${afterSp.h})`);
+  assert.equal(afterSp.dotTops.length, 4, 'all 4 spaces have Lektor dots');
+  assert.ok(Math.max(...afterSp.dotTops) - Math.min(...afterSp.dotTops) < 0.5, `all Lektor space dots must share vertical alignment: ${afterSp.dotTops}`);
+
+  // Also verify real math-adjacent trailing space ("x = ") keeps caret height & dot alignment
+  await page.evaluate(() => { window.mdoksi.editor.commands.setContent('<p></p>'); window.mdoksi.editor.commands.focus('end'); });
+  await page.keyboard.type('x = ');
+  await page.waitForTimeout(250);
+  const mathSp = await page.evaluate(() => {
+    const dotTops = [...document.querySelectorAll('#marksLayer .mk-sp')].map(el => parseFloat(el.style.top));
+    const v = window.mdoksi.editor.view;
+    const c1 = v.coordsAtPos(2); // after 'x'
+    const c2 = v.coordsAtPos(v.state.selection.from); // after 'x = '
+    return { dotTops, h1: c1.bottom - c1.top, h2: c2.bottom - c2.top, top1: c1.top, top2: c2.top };
+  });
+  assert.ok(Math.abs(mathSp.top2 - mathSp.top1) < 1.5, `math space caret top aligned (${mathSp.top1} vs ${mathSp.top2})`);
+  assert.ok(Math.abs(mathSp.h2 - mathSp.h1) < 1.5, `math space caret height aligned (${mathSp.h1} vs ${mathSp.h2})`);
+
+  // 2. Picture anchor icon is red
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await page.evaluate(src => {
+    window.mdoksi.editor.commands.setContent({
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [
+          { type: 'image', attrs: { src, width: 100, wrap: 'wl', pin: true, rel: true, pg: 0, px: 0, py: 0 } },
+          { type: 'text', text: 'Horgonyzott kép bekezdés' }
+        ]
+      }]
+    });
+    window.mdoksi.editor.commands.focus('end');
+  }, PNG);
+  await page.waitForTimeout(400);
+  const anchorColor = await page.evaluate(() => {
+    const a = document.querySelector('#picAnchors .pic-anchor');
+    return a ? getComputedStyle(a).color : null;
+  });
+  assert.equal(anchorColor, 'rgb(218, 41, 28)', 'picture anchor icon must be Matekos red');
+
+  // 3. Paragraph hanging indent without automatic leftIndent + Lektor mode indicators
+  await page.evaluate(() => {
+    window.mdoksi.editor.commands.setContent('<p>Rövid egysoros bekezdés.</p>');
+    window.mdoksi.editor.commands.focus('end');
+  });
+  await page.waitForTimeout(200);
+  // Open paragraph popup and set hanging indent to 1.5 cm
+  await page.evaluate(() => document.querySelector('[data-pop="popPara"]').click());
+  assert.ok(await shown('#popPara'), '#popPara opened');
+  await page.selectOption('#pfFirstKind', 'hang');
+  await page.fill('#pfFirstVal', '1.5');
+  await page.locator('#pfFirstVal').dispatchEvent('change');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+
+  const oneLineHang = await page.evaluate(() => {
+    const n = window.mdoksi.editor.getJSON().content[0];
+    const p = window.mdoksi.editor.view.dom.querySelector('p');
+    const cs = getComputedStyle(p);
+    const inds = [...document.querySelectorAll('#marksLayer .mk-ind')].map(el => ({
+      noline: el.classList.contains('noline'),
+      w: parseFloat(el.style.width),
+      label: el.querySelector('i')?.textContent || ''
+    }));
+    return { attrs: n.attrs, ml: parseFloat(cs.marginLeft), pl: parseFloat(cs.paddingLeft), ti: parseFloat(cs.textIndent), inds };
+  });
+  assert.equal(oneLineHang.attrs.indentLeft, null, 'hanging indent must NOT add leftIndent');
+  assert.equal(oneLineHang.attrs.firstLine, -1.5);
+  assert.ok(oneLineHang.ml < 0.5, 'margin-left stays 0');
+  assert.ok(oneLineHang.pl > 50 && Math.abs(oneLineHang.pl + oneLineHang.ti) < 1, 'line 1 starts at left margin, lines 2+ indented by 1.5cm');
+  assert.equal(oneLineHang.inds.length, 1);
+  assert.equal(oneLineHang.inds[0].noline, true, '1-line hanging paragraph shows label only (no dashed line)');
+  assert.match(oneLineHang.inds[0].label, /^függő 1,5/);
+
+  // Make it multiline and verify line 1 starts at left margin, line 2 starts inward, and Lektor dashed line is on line 2 ONLY
+  await page.evaluate(() => {
+    const longTxt = 'Ez egy hosszú többsoros bekezdés amely biztosan legalább két vagy három sorba törik a dokumentum oldalán hogy ellenőrizhessük a függő behúzást és a lektor mód jelöléseit minden soron.';
+    window.mdoksi.editor.commands.setContent({
+      type: 'doc',
+      content: [{ type: 'paragraph', attrs: { firstLine: -1.5 }, content: [{ type: 'text', text: longTxt }] }]
+    });
+  });
+  await page.waitForTimeout(350);
+  const multiHang = await page.evaluate(() => {
+    const ed = window.mdoksi.editor.view.dom;
+    const p = ed.querySelector('p');
+    const rg = document.createRange();
+    rg.selectNodeContents(p);
+    const lines = [];
+    for (const r of rg.getClientRects()) {
+      if (r.width < 1) continue;
+      if (!lines.length || r.top > lines[lines.length - 1].bottom - 1) lines.push(r);
+    }
+    const edL = ed.getBoundingClientRect().left;
+    const inds = [...document.querySelectorAll('#marksLayer .mk-ind')].map(el => ({
+      noline: el.classList.contains('noline'),
+      top: parseFloat(el.style.top),
+      w: parseFloat(el.style.width),
+      label: el.querySelector('i')?.textContent || ''
+    }));
+    const sr = document.querySelector('#stack').getBoundingClientRect();
+    const sc = sr.width / document.querySelector('#stack').offsetWidth || 1;
+    const lineMids = lines.map(r => (r.top + r.height / 2 - sr.top) / sc);
+    return { lineCount: lines.length, l1Offset: lines[0].left - edL, l2Offset: lines[1].left - edL, inds, lineMids };
+  });
+  assert.ok(multiHang.lineCount >= 2, 'paragraph wraps to multiple lines');
+  assert.ok(Math.abs(multiHang.l1Offset) < 2, `line 1 starts at left margin (offset=${multiHang.l1Offset})`);
+  assert.ok(multiHang.l2Offset > 30, `line 2 starts indented (offset=${multiHang.l2Offset})`);
+  assert.equal(multiHang.inds.length, 1, 'hanging indicator shown on line 2 ONLY');
+  assert.equal(multiHang.inds[0].noline, false, 'multiline hanging shows dashed line');
+  assert.ok(Math.abs(multiHang.inds[0].top - multiHang.lineMids[1]) < 3, 'hanging indicator vertically aligned with line 2');
+
+  // Add leftIndent = 1 cm as well -> left indent on line 1, hanging on line 2
+  await page.evaluate(() => {
+    window.mdoksi.editor.commands.setParaAttrs({ indentLeft: 1 });
+  });
+  await page.waitForTimeout(350);
+  const bothInd = await page.evaluate(() => {
+    const ed = window.mdoksi.editor.view.dom;
+    const p = ed.querySelector('p');
+    const rg = document.createRange();
+    rg.selectNodeContents(p);
+    const lines = [];
+    for (const r of rg.getClientRects()) {
+      if (r.width < 1) continue;
+      if (!lines.length || r.top > lines[lines.length - 1].bottom - 1) lines.push(r);
+    }
+    const sr = document.querySelector('#stack').getBoundingClientRect();
+    const sc = sr.width / document.querySelector('#stack').offsetWidth || 1;
+    const lineMids = lines.map(r => (r.top + r.height / 2 - sr.top) / sc);
+    const inds = [...document.querySelectorAll('#marksLayer .mk-ind')].map(el => ({
+      top: parseFloat(el.style.top),
+      w: parseFloat(el.style.width),
+      label: el.querySelector('i')?.textContent || ''
+    }));
+    return { lineMids, inds };
+  });
+  assert.equal(bothInd.inds.length, 2, 'both left indent and hanging indent shown');
+  const lInd = bothInd.inds.find(x => x.label.startsWith('behúzás'));
+  const hInd = bothInd.inds.find(x => x.label.startsWith('függő'));
+  assert.ok(lInd && hInd);
+  assert.ok(Math.abs(lInd.top - bothInd.lineMids[0]) < 3, 'left indent indicator is on line 1');
+  assert.ok(Math.abs(hInd.top - bothInd.lineMids[1]) < 3, 'hanging indent indicator is on line 2');
+
+  // Turn off Lektor mode so state stays tidy
+  await page.evaluate(() => {
+    const b = document.querySelector('[data-cmd="marks"]');
+    if (b && b.classList.contains('on')) b.click();
+  });
+  noErrors('v1.4.2 fixes');
+});

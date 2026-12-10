@@ -10,7 +10,7 @@ const BIN = '+−±∓×÷⋅·∘∪∩∖∧∨';
 const UNARY = '+−-±∓';
 const FN = /(?<![\p{L}\d])(?:log|lg|ln|sin|cos|tg|ctg|tan|cot|exp|lim|max|min|arcsin|arccos|arctg|arcctg|sh|ch|th|cth|sgn)$/u;
 const isSp = c => c === ' ' || c === '\u00a0';
-const kindOf = c => REL.includes(c) ? 'rel' : BIN.includes(c) ? 'bin' : null;
+const kindOf = c => !c ? null : REL.includes(c) ? 'rel' : BIN.includes(c) ? 'bin' : null;
 const isLeftOp = c => !!c && (/[\p{L}\d]/u.test(c) || ')]}|°′″‴%\ufffc'.includes(c));
 const isRightOp = c => !!c && (/[\p{L}\d]/u.test(c) || '([{|°\ufffc'.includes(c));
 // TeX's \thickmuskip (5/18 em) around relations and \medmuskip (4/18 em) around binary operators
@@ -38,14 +38,14 @@ export function mathOpMargins(text) {
     const c = text[i], prev = text[i - 1] || '', next = text[i + 1] || '';
     if (REL.includes(c)) {
       const left = !isSp(prev) && isLeftOp(prev);
-      const right = !isSp(next) && (isRightOp(next) || (UNARY.includes(next) && isRightOp(text[i + 2] || '')));
+      const right = !isSp(next) && (isRightOp(next) || (!!next && UNARY.includes(next) && isRightOp(text[i + 2] || '')));
       if (left || right) out.push({ at: i, kind: 'rel', left, right });
     } else if (BIN.includes(c)) {
       if (prev === c || next === c) continue;                     // e.g. "C++"
       let j = i - 1;
       while (j >= 0 && isSp(text[j])) j--;
       if (!isLeftOp(text[j] || '')) continue;                     // unary sign ("−3", "y = −3", "(-2)", "+5")
-      const hasRight = isSp(next) || isRightOp(next) || (UNARY.includes(next) && isRightOp(text[i + 2] || ''));
+      const hasRight = isSp(next) || isRightOp(next) || (!!next && UNARY.includes(next) && isRightOp(text[i + 2] || ''));
       const left = !isSp(prev) && isLeftOp(prev) && hasRight;
       const right = !isSp(next) && isRightOp(next);
       if (left || right) out.push({ at: i, kind: 'bin', left, right });

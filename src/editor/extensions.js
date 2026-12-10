@@ -31,7 +31,11 @@ export const ParaFormat = Extension.create({
         spaceAfter: css('spaceAfter', 'sa', '--sa', 'pt'),
         indentLeft: css('indentLeft', 'il', 'margin-left', 'cm'),
         indentRight: css('indentRight', 'ir', 'margin-right', 'cm'),
-        firstLine: css('firstLine', 'fl', 'text-indent', 'cm'),
+        firstLine: {
+          default: null,
+          parseHTML: el => numOrNull(el.getAttribute('data-fl')),
+          renderHTML: a => a.firstLine == null ? {} : { style: `text-indent:${a.firstLine}cm;--pl:${a.firstLine < 0 ? -a.firstLine : 0}cm`, 'data-fl': a.firstLine }
+        },
         shade: {
           default: null,
           parseHTML: el => el.getAttribute('data-shade') || null,
