@@ -334,6 +334,9 @@ export function renderSVG(tex, display, bold, wrap, font) {
         const l = g.getAttribute('data-latex') || '';
         if (/^\\(left|right|[bB]igg?[lr]?)/.test(l)) { g.setAttribute('stroke', 'currentColor'); g.setAttribute('stroke-width', '36'); g.setAttribute('stroke-linejoin', 'round'); }
       }
+      // wrapping inline formulas: split leading infix operators into their own SVG with a matching <mjx-break> after them,
+      // so justified paragraphs stretch spacing evenly both BEFORE and AFTER math operators (+, -, ×, ÷, =, <, >, …)
+      if (wrap && !display) balanceOperatorBreaks(node);
       // tall pieces (taller than a line of text with an exponent): room above and below them (see doksi.css)
       adjustTallSvgs(node, wrap, display);
       return { html: node.outerHTML, error: false };
@@ -343,6 +346,88 @@ export function renderSVG(tex, display, bold, wrap, font) {
   cache.set(key, p);
   if (cache.size > 3000) { const old = cache.keys().next().value; cache.delete(old); done.delete(old); }   // both stay bounded
   return p;
+}
+const BRK_SIZE_EM = [0, 1 / 9, 1 / 6, 2 / 9, 5 / 18, 1 / 3];
+function breakSpaceEm(brk) {
+  if (!brk || brk.hasAttribute('newline') || brk.hasAttribute('prebreak')) return 0;
+  const sz = brk.getAttribute('size');
+  if (sz != null && BRK_SIZE_EM[+sz] != null) return BRK_SIZE_EM[+sz];
+  const st = brk.getAttribute('style') || '';
+  const m = /letter-spacing\s*:\s*([-\d.]+)em/i.exec(st);
+  return m ? Math.max(0, 1 + parseFloat(m[1])) : 0;
+}
+function translateXOf(el) {
+  const m = /translate\(\s*([-\d.e]+)/.exec((el && el.getAttribute('transform')) || '');
+  return m ? parseFloat(m[1]) : 0;
+}
+function shiftTranslateX(el, dx) {
+  const tr = (el.getAttribute('transform') || '').trim();
+  const m = /translate\(\s*([-\d.e]+)(?:\s*,\s*([-\d.e]+))?\s*\)/.exec(tr);
+  if (m) {
+    const nx = +(parseFloat(m[1]) + dx).toFixed(1), ny = m[2] != null ? m[2] : '0';
+    el.setAttribute('transform', tr.slice(0, m.index) + `translate(${nx}, ${ny})` + tr.slice(m.index + m[0].length));
+  } else {
+    el.setAttribute('transform', `translate(${+dx.toFixed(1)}, 0)${tr ? ' ' + tr : ''}`);
+  }
+}
+/**
+ * MathJax 4 inline linebreaks insert <mjx-break> </mjx-break> only BEFORE infix operators (+, -, ×, ÷, =, <, >…),
+ * leaving the operator's right-side space baked inside the following <svg>. In justified paragraphs, the browser
+ * stretches only the ASCII space in <mjx-break>, creating lopsided spacing before operators.
+ * Splitting each leading <g data-mml-node="mo"> into its own <svg> followed by a matching <mjx-break> gives the
+ * browser an identical justifiable space on BOTH sides of every operator while preserving exact non-justified widths.
+ */
+export function balanceOperatorBreaks(node) {
+  const kids = Array.from(node.childNodes);
+  for (let i = 1; i < kids.length; i++) {
+    const svg = kids[i], prev = kids[i - 1];
+    if (!svg || svg.nodeType !== 1 || svg.tagName.toLowerCase() !== 'svg') continue;
+    if (!prev || prev.nodeType !== 1 || prev.tagName.toLowerCase() !== 'mjx-break') continue;
+    const spEm = breakSpaceEm(prev);
+    if (!(spEm > 0.05)) continue;
+    const vb = (svg.getAttribute('viewBox') || '').trim().split(/\s+/).map(Number);
+    const wEx = parseFloat(svg.getAttribute('width'));
+    if (vb.length !== 4 || !(vb[2] > 0) || !(wEx > 0)) continue;
+    const flipG = Array.from(svg.children).find(c => c.tagName.toLowerCase() === 'g');
+    if (!flipG) continue;
+    // Unwrap single-child container <g>s (math / mrow / mstyle / TeXAtom) with no translation offset
+    const chain = [];
+    let container = flipG;
+    while (container.children.length === 1) {
+      const only = container.children[0];
+      const mml = only.getAttribute('data-mml-node');
+      if (only.tagName.toLowerCase() !== 'g' || !/^(math|mrow|mstyle|TeXAtom)$/.test(mml || '') || translateXOf(only) !== 0) break;
+      chain.push(only);
+      container = only;
+    }
+    if (container.children.length < 2) continue;
+    const first = container.children[0], second = container.children[1];
+    if (first.getAttribute('data-mml-node') !== 'mo' || translateXOf(first) !== 0) continue;
+    const x1 = translateXOf(second);
+    const spU = spEm * 1000;
+    const opW = +(x1 - spU).toFixed(1), restW = +(vb[2] - x1).toFixed(1);
+    if (!(opW > 50) || !(restW > 1)) continue;
+    const exPerU = wEx / vb[2];
+    const fmtEx = v => (Math.abs(v) < 0.001 ? '0' : v.toFixed(3).replace(/\.?0+$/, '')) + 'ex';
+
+    // Build operator-only SVG (clone wrapper chain, move `first` into it)
+    const opSvg = svg.cloneNode(false);
+    opSvg.setAttribute('width', fmtEx(opW * exPerU));
+    opSvg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${opW} ${vb[3]}`);
+    let opHost = flipG.cloneNode(false);
+    opSvg.appendChild(opHost);
+    for (const c of chain) { const cl = c.cloneNode(false); opHost.appendChild(cl); opHost = cl; }
+    opHost.appendChild(first);
+
+    // Shift remaining siblings left by x1 and shrink original SVG to restW
+    for (const ch of Array.from(container.children)) shiftTranslateX(ch, -x1);
+    svg.setAttribute('width', fmtEx(restW * exPerU));
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${restW} ${vb[3]}`);
+
+    const afterBrk = prev.cloneNode(true);
+    node.insertBefore(opSvg, svg);
+    node.insertBefore(afterBrk, svg);
+  }
 }
 const TALL_WRAP_MARGIN_EM = 0.154;
 /** Mark tall MathJax SVGs (`height >= 2.9ex`) with `data-tall="1"`. For wrapping inline formulas, doksi.css adds

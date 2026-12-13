@@ -8,11 +8,13 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 const REL = '=<>≤≥≠≈≡∼≅∝∈∉⊂⊃⊆⊇→←↔⇒⇐⇔↦∣∥⊥';
 const BIN = '+−±∓×÷⋅·∘∪∩∖∧∨';
 const UNARY = '+−-±∓';
+const GLUE_PUNCT = '.,:\'"!?’”';
 const FN = /(?<![\p{L}\d])(?:log|lg|ln|sin|cos|tg|ctg|tan|cot|exp|lim|max|min|arcsin|arccos|arctg|arcctg|sh|ch|th|cth|sgn)$/u;
 const isSp = c => c === ' ' || c === '\u00a0';
 const kindOf = c => !c ? null : REL.includes(c) ? 'rel' : BIN.includes(c) ? 'bin' : null;
 const isLeftOp = c => !!c && (/[\p{L}\d]/u.test(c) || ')]}|°′″‴%\ufffc'.includes(c));
 const isRightOp = c => !!c && (/[\p{L}\d]/u.test(c) || '([{|°\ufffc'.includes(c));
+const isGluePrev = c => !!c && !/\s/u.test(c) && !'([{„«'.includes(c);
 // TeX's \thickmuskip (5/18 em) around relations and \medmuskip (4/18 em) around binary operators
 const OP_EM = { rel: '0.2778em', bin: '0.2222em' };
 /** The spaces of a text that get a TeX width: [{at, kind}] (at: index in the text). */
@@ -53,15 +55,38 @@ export function mathOpMargins(text) {
   }
   return out;
 }
+/** Indices of punctuation characters (.,:'"!?’”) that immediately follow a word or formula and must never wrap alone onto a new line. */
+export function punctGlueOffsets(text, mathOffsets = null) {
+  const out = [];
+  for (let i = 1; i < text.length; i++) {
+    if (!GLUE_PUNCT.includes(text[i])) continue;
+    const prev = text[i - 1];
+    if (prev === '\ufffc') {
+      if (!mathOffsets || mathOffsets.has(i - 1)) out.push(i);
+    } else if (isGluePrev(prev)) {
+      out.push(i);
+    }
+  }
+  return out;
+}
+const wjWidget = pos => Decoration.widget(pos, () => {
+  const s = document.createElement('span');
+  s.className = 'wj';
+  s.textContent = '\u2060';
+  return s;
+}, { side: -1, key: 'wj', ignoreSelection: true });
 function blockDecos(node, pos) {
   // the text of the block with every inline node (formula, picture, tab) as one character that is never a sign
   const text = node.textBetween(0, node.content.size, undefined, '\ufffc'), out = [];
+  const mathOffsets = new Set();
+  node.forEach((child, offset) => { if (child.type.name === 'math') mathOffsets.add(offset); });
   for (const s of mathSpaces(text)) out.push(Decoration.inline(pos + 1 + s.at, pos + 2 + s.at, { class: 'msp-' + s.kind }));
   for (const op of mathOpMargins(text)) {
     const w = OP_EM[op.kind];
     const style = (op.left ? `margin-left:${w};` : '') + (op.right ? `margin-right:${w};` : '');
     out.push(Decoration.inline(pos + 1 + op.at, pos + 2 + op.at, { class: 'mso-' + op.kind, style }));
   }
+  for (const at of punctGlueOffsets(text, mathOffsets)) out.push(wjWidget(pos + 1 + at));
   return out;
 }
 function build(doc) {

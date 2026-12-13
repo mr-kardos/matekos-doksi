@@ -1,6 +1,6 @@
 // Formatting marks (the eye button, "Lektor mód"): green signs drawn ABOVE the text in their own layer – they never take
 // space in the document, cannot be clicked and are never printed or exported.
-const SKIP = '.math,.lm,.pg-sp,.pg-spb,.pin-sp,.ibar,.isize,.ih,.mpending,.pagebreak,.tab,.icap';
+const SKIP = '.math,.lm,.pg-sp,.pg-spb,.pin-sp,.ibar,.isize,.ih,.mpending,.pagebreak,.tab,.icap,.wj';
 const CM = 96 / 2.54;
 const cm = px => (Math.round(px / CM * 100) / 100).toString().replace('.', ',');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -69,7 +69,7 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
     // Collect content rects excluding list markers, pagination/pin spacers, and pinned/floated images so anchors never hijack ¶ or indent labels
     const rects = [];
     for (let ch = b.firstChild; ch; ch = ch.nextSibling) {
-      if (ch.nodeType === 1 && ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap,.imgw.pinned,.imgw.wl,.imgw.wr')) continue;
+      if (ch.nodeType === 1 && ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap,.wj,.imgw.pinned,.imgw.wl,.imgw.wr')) continue;
       range.selectNode(ch);
       for (const q of range.getClientRects()) if (q.width > 0 || q.height > 0) rects.push(q);
     }
@@ -77,7 +77,7 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
     let hasContent = false;
     for (let ch = b.firstChild; ch; ch = ch.nextSibling) {
       if (ch.nodeType === 3 && ch.data.length) { hasContent = true; break; }
-      if (ch.nodeType === 1 && !ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap,.imgw.pinned,.imgw.wl,.imgw.wr,br.ProseMirror-trailingBreak')) { hasContent = true; break; }
+      if (ch.nodeType === 1 && !ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap,.wj,.imgw.pinned,.imgw.wl,.imgw.wr,br.ProseMirror-trailingBreak')) { hasContent = true; break; }
     }
     let x, y;
     if (last && hasContent) { x = X(last.right) + 1; y = Y(last.top + last.height / 2); }

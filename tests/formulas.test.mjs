@@ -11,7 +11,7 @@ for (const k of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'Mutati
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
 after(() => server.close());
-const { hunTexError, autoFences, adjustTallSvgs, primesTeX, boldCells, hun, nextRowTeX, topLevelEq } = await server.ssrLoadModule('/src/math.js');
+const { hunTexError, autoFences, adjustTallSvgs, balanceOperatorBreaks, primesTeX, boldCells, hun, nextRowTeX, topLevelEq } = await server.ssrLoadModule('/src/math.js');
 const { cleanPastedHTML, joinPastedTeX, mathmlToTeX, wordEquationToTeX } = await server.ssrLoadModule('/src/paste.js');
 const X = await server.ssrLoadModule('/src/editor/extensions.js');
 const { restartPos } = await server.ssrLoadModule('/src/editor/pagination.js');
@@ -200,4 +200,36 @@ test('autoFences sizes paired absolute-value and norm bars without breaking sepa
   assert.equal(autoFences(`${B}begin{array}{|c|c|} a & b ${B}end{array}`), `${B}begin{array}{|c|c|} a & b ${B}end{array}`);
   assert.equal(autoFences(`|${B}text{foo}|`), `${L}|${B}text{foo}${B}right|${R}`);
   assert.equal(autoFences('|x|^2 + |n!|'), `${L}|x${B}right|${R}^2 + ${L}|n!${B}right|${R}`);
+});
+
+test('balanceOperatorBreaks splits leading infix operators so justified spacing stretches evenly on both sides', () => {
+  const host = document.createElement('mjx-container');
+  host.innerHTML =
+    '<svg width="1.2ex" height="1.5ex" viewBox="0 -700 600 900"><g transform="scale(1,-1)"><g data-mml-node="mi"></g></g></svg>' +
+    '<mjx-break size="3"> </mjx-break>' +
+    '<svg width="3ex" height="1.5ex" viewBox="0 -700 1500 900"><g transform="scale(1,-1)"><g data-mml-node="mo" data-latex="+"></g><g data-mml-node="mi" transform="translate(1000, 0)"></g></g></svg>' +
+    '<mjx-break size="4"> </mjx-break>' +
+    '<svg width="3.2ex" height="1.5ex" viewBox="0 -700 1600 900"><g transform="scale(1,-1)"><g data-mml-node="mstyle"><g data-mml-node="mo" data-latex="="></g><g data-mml-node="mi" transform="translate(1056, 0)"></g></g></g></svg>' +
+    '<mjx-break size="0"> </mjx-break>' +
+    '<svg width="2ex" height="1.5ex" viewBox="0 -700 1000 900"><g transform="scale(1,-1)"><g data-mml-node="mo" data-latex=","></g><g data-mml-node="mi" transform="translate(500, 0)"></g></g></svg>';
+
+  balanceOperatorBreaks(host);
+
+  const tags = [...host.children].map(el => el.tagName.toLowerCase() + (el.getAttribute('size') != null ? ':' + el.getAttribute('size') : ''));
+  assert.deepEqual(tags, [
+    'svg',
+    'mjx-break:3', 'svg', 'mjx-break:3', 'svg',
+    'mjx-break:4', 'svg', 'mjx-break:4', 'svg',
+    'mjx-break:0', 'svg'
+  ], 'infix + and = get matching mjx-break on both sides; size=0 comma stays unsplit');
+
+  // + chunk (1500 units, x1=1000, spU=222.2 -> opW=777.8, restW=500)
+  assert.equal(host.children[2].getAttribute('viewBox'), '0 -700 777.8 900');
+  assert.equal(host.children[4].getAttribute('viewBox'), '0 -700 500 900');
+  assert.equal(host.children[4].querySelector('[data-mml-node="mi"]').getAttribute('transform'), 'translate(0, 0)');
+
+  // = chunk inside bold mstyle wrapper (1600 units, x1=1056, spU=277.8 -> opW=778.2, restW=544)
+  assert.equal(host.children[6].getAttribute('viewBox'), '0 -700 778.2 900');
+  assert.equal(host.children[8].getAttribute('viewBox'), '0 -700 544 900');
+  assert.equal(host.children[8].querySelector('[data-mml-node="mi"]').getAttribute('transform'), 'translate(0, 0)');
 });

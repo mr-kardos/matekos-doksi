@@ -757,8 +757,8 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 .hlist .hl.l2{ padding-left:18px; font-weight:600; }
 .hlist .hl.l3{ padding-left:30px; color:var(--ink-2); }
 
-/* hyphenation points (soft hyphens shown by the app): never selectable, never part of the text */
-.ProseMirror .shy{ user-select:none; }
+/* hyphenation points (soft hyphens shown by the app) and punctuation word-joiners: never selectable, never part of the text */
+.ProseMirror .shy, .ProseMirror .wj{ user-select:none; pointer-events:none; }
 
 /* tab stops: edit a stop in its row */
 #popTabs .tabrow .tabbtns{ display:flex; gap:2px; }

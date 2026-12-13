@@ -1,7 +1,7 @@
 // Mathematical signs in the text: which spaces get the width TeX gives them in a formula (src/editor/symbolSpacing.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const { mathSpaces, mathOpMargins } = await import('../src/editor/symbolSpacing.js');
+const { mathSpaces, mathOpMargins, punctGlueOffsets } = await import('../src/editor/symbolSpacing.js');
 const kinds = t => mathSpaces(t).map(s => t.slice(0, s.at).replace(/\s/g, '_') + ':' + s.kind);
 const margins = t => mathOpMargins(t).map(m => `${t[m.at]}@${m.at}:${m.kind}:${m.left ? 'L' : ''}${m.right ? 'R' : ''}`);
 
@@ -46,4 +46,14 @@ test('unspaced math operators in normal text get TeX margins without doubling sp
   assert.deepEqual(margins('x<=2'), ['<@1:rel:L', '=@2:rel:R']);
   assert.deepEqual(margins('C++'), []);
   assert.deepEqual(margins('Ez egy mondat – gondolatjellel, x-szel.'), []);
+});
+
+test('punctGlueOffsets glues .,:\'"!? after words and formulas without gluing opening quotes or after spaces', () => {
+  const glue = (t, math) => punctGlueOffsets(t, math).map(i => `${t[i]}@${i}`);
+  assert.deepEqual(glue('szó. másik, harmadik: "idézet"! \'teszt\'?'), ['.@3', ',@10', ':@20', '"@29', '!@30', "'@38", '?@39']);
+  // after a formula (\ufffc at index 0), punctuation is glued; after a non-math inline node (not in mathOffsets), it is not
+  assert.deepEqual(glue('\ufffc, \ufffc.', new Set([0, 3])), [',@1', '.@4']);
+  assert.deepEqual(glue('\ufffc,', new Set()), []);
+  // leading punctuation or punctuation after space / opening bracket is not glued
+  assert.deepEqual(glue('. "hello" ("a")'), ['"@8', '"@13']);
 });
