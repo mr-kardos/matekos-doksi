@@ -687,7 +687,7 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 
 /* home screen: continue, recoverable unsaved documents and recently used files */
 .home{ overflow:auto; }
-.home-list{ margin:22px auto 0; max-width:456px; text-align:left; }
+.home-list{ margin:22px auto 0; max-width:692px; text-align:left; }
 .home-list h2{ margin:0 0 6px; font:600 12.5px/1.3 var(--ui); letter-spacing:.04em; text-transform:uppercase; color:var(--ink-2); }
 .home-list .hrow{ display:flex; align-items:center; gap:4px; }
 .home-list .hitem{ flex:1; min-width:0; display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:7px 10px; border:0; border-radius:8px; background:none; color:var(--ink); font-size:14.5px; cursor:pointer; text-align:left; }
@@ -784,11 +784,15 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 .hf .hf-text[data-cell="r"]{ text-align:right; }
 /* menus with icons (as in Matekos Prezi) */
 .ctxmenu .pitem{ justify-content:flex-start; align-items:center; }
-.ctxmenu .pitem .cico, #popFile .mitem .cico{ display:inline-flex; width:18px; flex:none; color:var(--ink-2); }
-.ctxmenu .pitem .cico svg, #popFile .mitem .cico svg{ width:16px; height:16px; }
+.ctxmenu .pitem .cico, #popFile .mitem .cico, #popExport .mitem .cico, #popOpenSub .mitem .cico{ display:inline-flex; width:18px; flex:none; color:var(--ink-2); }
+.ctxmenu .pitem .cico svg, #popFile .mitem .cico svg, #popExport .mitem .cico svg, #popOpenSub .mitem .cico svg{ width:16px; height:16px; }
 .ctxmenu .pitem .clbl{ flex:1; }
-#popFile .mitem{ display:flex; justify-content:flex-start; align-items:center; gap:10px; }
-#popFile .mitem .clbl{ flex:1; }
+#popFile .mitem, #popExport .mitem, #popOpenSub .mitem{ display:flex; justify-content:flex-start; align-items:center; gap:10px; }
+#popFile .mitem .clbl, #popExport .mitem .clbl, #popOpenSub .mitem .clbl{ flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#popFile .mitem .subarr{ display:inline-flex; flex:none; color:var(--ink-2); margin-left:2px; }
+#popFile .mitem .subarr svg{ width:14px; height:14px; }
+#popFile .mitem.sub-on{ background:var(--hover); }
+#popOpenSub{ min-width:260px; max-width:360px; z-index:51; }
 /* a narrow window (half a screen): the title goes to its own row, so every button of the top bar stays reachable */
 @media (max-width:980px){
   .bar1{ grid-template-columns:1fr auto; row-gap:6px; }

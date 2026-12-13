@@ -110,11 +110,16 @@ export async function currentFileExists() {
   const st = await fileState(currentPath); return st !== false;      // (no access: it is there; saving then asks for the place)
 }
 
-/** Pick a document. Returns {data, path, name} or null (or {error}). */
-export async function openDocumentFile() {
+/** Pick a document path via the native dialog without reading it yet. Returns path string or null. */
+export async function pickDocumentPath() {
   if (!isTauri()) throw new Error(DESKTOP_ONLY);
   const { open } = await import('@tauri-apps/plugin-dialog');
   const path = await open({ multiple: false, filters: [{ name: 'Matekos Doksi dokumentum', extensions: ['mdoksi', 'kiadvany', 'html', 'htm', 'json'] }] });
+  return path || null;
+}
+/** Pick a document. Returns {data, path, name} or null (or {error}). */
+export async function openDocumentFile() {
+  const path = await pickDocumentPath();
   if (!path) return null;
   return openPathFile(path);
 }
@@ -206,11 +211,14 @@ export async function cleanupOldPrintPdfs(maxAgeMs = 3600000) {
     return removed;
   } catch (e) { return 0; }
 }
-/** Desktop: open a second independent application window. */
-export async function openNewWindow() {
+/** Desktop: open a second independent application window (optionally starting a blank document or opening a file path). */
+export async function openNewWindow(opts = null) {
   if (!isTauri()) throw new Error('Új ablak megnyitása csak az asztali (Windows / macOS) alkalmazásban érhető el.');
   const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('open_new_window');
+  let query = '';
+  if (opts && opts.path) query = '?open=' + encodeURIComponent(opts.path);
+  else if (opts && opts.mode === 'new') query = '?action=new';
+  await invoke('open_new_window', { query: query || null });
 }
 
 /* ---------- autosave: the last state survives a crash or a closed window ----------

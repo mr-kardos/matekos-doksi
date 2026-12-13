@@ -40,7 +40,11 @@ function showPop(id, anchor) {
   if (popByKey && !p.querySelector('input:not([type=checkbox]):not([type=color]), textarea')) { const first = popItems(p)[0]; if (first) first.focus(); }
 }
 let popByKey = false;
-function closePops() { if (openPop) { const p = openPop; p.hidden = true; if (openAnchor) openAnchor.setAttribute('aria-expanded', 'false'); openPop = null; openAnchor = null; if (p.onclose) p.onclose(); } }
+function closePops() {
+  const sub = $('#popOpenSub'); if (sub) sub.hidden = true;
+  const fo = $('#fOpen'); if (fo) { fo.classList.remove('sub-on'); fo.setAttribute('aria-expanded', 'false'); }
+  if (openPop) { const p = openPop; p.hidden = true; if (openAnchor) openAnchor.setAttribute('aria-expanded', 'false'); openPop = null; openAnchor = null; if (p.onclose) p.onclose(); }
+}
 /* keyboard in popups and menus: Esc closes (the focus goes back to where it was), the arrow keys / Home / End move
    between the buttons, Enter or Space presses the focused one (the browser's own behaviour of buttons) */
 const popItems = p => [...p.querySelectorAll('button, [tabindex="0"]')].filter(b => !b.disabled && !b.hidden && b.offsetParent);
@@ -67,7 +71,10 @@ addEventListener('keydown', e => {
   else if (e.key === 'ArrowDown') i = (i + 1) % items.length; else i = i <= 0 ? items.length - 1 : i - 1;
   items[i].focus();
 }, true);
-document.addEventListener('pointerdown', e => { if (openPop && !openPop.contains(e.target) && !(openAnchor && openAnchor.contains(e.target))) closePops(); }, true);
+document.addEventListener('pointerdown', e => {
+  const sub = $('#popOpenSub');
+  if (openPop && !openPop.contains(e.target) && !(sub && !sub.hidden && sub.contains(e.target)) && !(openAnchor && openAnchor.contains(e.target))) closePops();
+}, true);
 for (const p of $$('.pop')) p.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
 
 /* colour pickers (Matekos Prezi): base colours, the document's own saved colours, any colour + eyedropper */

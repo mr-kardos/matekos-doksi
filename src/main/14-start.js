@@ -43,13 +43,16 @@
     // Prune stale temporary print PDFs left behind in $TEMP
     cleanupOldPrintPdfs().catch(() => {});
   }
-  let d = await loadAutosave();
+  const urlParams = new URLSearchParams(location.search);
+  const startAction = urlParams.get('action');
+  const startOpenPath = urlParams.get('open');
+  let d = (startAction === 'new' || startOpenPath) ? null : await loadAutosave();
   // the last session ended with "quit without saving": the document is opened again from its file
   if (d && d.reopen && !(d.doc || d.html)) {
     let r = null; try { r = await openPathFile(d.reopen); } catch (e) { r = null; }
     d = r && !r.error ? { ...r.data, path: r.path, dirty: false } : null;
   }
-  if (!d) {    // earlier versions kept the autosave in localStorage
+  if (!d && startAction !== 'new' && !startOpenPath) {    // earlier versions kept the autosave in localStorage
     try { d = JSON.parse(load(LS_DOC) || load(OLD_DOC) || 'null'); } catch (e) { d = null; }
     if (!load(LS_TPL) && load(OLD_TPL)) store(LS_TPL, load(OLD_TPL));
     if (!d) { try { const v1 = JSON.parse(load('kiadvany.doc.v1') || 'null'); if (v1 && v1.html) d = v1; } catch (e) { /* none */ } }
@@ -59,7 +62,10 @@
       await shelveDraft(d); d = null;
     }
   }
-  if (d && (d.doc || d.html)) {
+  if (startAction === 'new') {
+    tpl = startTpl(); $('#docTitle').value = 'Névtelen dokumentum'; editor.commands.setContent('<p></p>', { emitUpdate: false }); fillPanel(); applyTpl(true); resetTplHistory();
+    dirty = false; editedNow = false; sessionOpen = true;
+  } else if (d && (d.doc || d.html)) {
     loadData(d);
     if (d.path) {
       setCurrentPath(d.path);
@@ -77,8 +83,16 @@
   loadFonts().then(() => relayout(0));
   document.fonts && document.fonts.addEventListener && document.fonts.addEventListener('loadingdone', () => { invalidateListGaps(); relayout(30); if (tpl.hyphenate) { hyDone = new WeakMap(); hyphenSoon(400); } });
   mathReady.then(() => { relayout(100); if (tpl.hyphenate) { hyDone = new WeakMap(); hyphenSoon(600); } });
-  // the app starts on the home screen – unless it was opened by double-clicking a document
-  showHome(true);
+  // the app starts on the home screen – unless opened with ?action=new, ?open=<path>, or by double-clicking a document
+  if (startAction === 'new') {
+    showHome(false);
+    setTimeout(() => editor.commands.focus('start'), 0);
+  } else if (startOpenPath) {
+    showHome(false);
+    await openPath(startOpenPath);
+  } else {
+    showHome(true);
+  }
   if (isTauri()) {
     try { const p = await watchOpenedFiles(openPath); if (p) await openPath(p); }
     catch (e) { /* not available */ }

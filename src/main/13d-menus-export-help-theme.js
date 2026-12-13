@@ -1,9 +1,66 @@
 /* top bar menus */
 $('#bSave').addEventListener('click', () => doSave(false));
 $('#fSaveAs').addEventListener('click', () => doSave(true));
-$('#fNew').addEventListener('click', newDocument);
-$('#fNewWin')?.addEventListener('click', async () => { closePops(); try { if (typeof openNewWindow === 'function') await openNewWindow(); } catch (e) { toast(errText(e)); } });
-$('#fOpen').addEventListener('click', doOpen);
+$('#fNew').addEventListener('click', async () => {
+  closePops();
+  if (isTauri()) { try { await openNewWindow({ mode: 'new' }); return; } catch (e) { toast(errText(e)); } }
+  newDocument();
+});
+/* Open document submenu: hover or click on "Megnyitás" opens recent files + Browse in file explorer;
+   both open the chosen document in a new window on desktop. */
+const openSub = $('#popOpenSub');
+let openSubT = 0;
+function hideOpenSub() {
+  clearTimeout(openSubT);
+  if (openSub) openSub.hidden = true;
+  const fo = $('#fOpen'); if (fo) { fo.classList.remove('sub-on'); fo.setAttribute('aria-expanded', 'false'); }
+}
+function showOpenSub() {
+  clearTimeout(openSubT);
+  if (!openSub || $('#popFile').hidden) return;
+  const rc = isTauri() ? recentFiles().slice(0, 8) : [];
+  openSub.innerHTML = `<button class="pitem mitem" data-open="browse"><span class="cico">${svg('folderOpen')}</span><span class="clbl">Tallózás a fájlböngészőből…</span></button>`
+    + (rc.length ? `<div class="psep"></div><div class="ptitle">Legutóbbi dokumentumok</div>`
+      + rc.map(r => {
+        const n = r.path.split(/[\\/]/).pop();
+        return `<button class="pitem mitem" data-open-path="${esc(r.path)}" title="${esc(r.path)}"><span class="clbl">${esc(titleOfFile(n))}</span><span class="phint">${esc(homeDate(r.at))}</span></button>`;
+      }).join('') : '');
+  const fr = $('#fOpen').getBoundingClientRect();
+  openSub.hidden = false;
+  let left = fr.right + 4;
+  if (left + openSub.offsetWidth > innerWidth - 8) left = Math.max(8, fr.left - openSub.offsetWidth - 4);
+  const top = Math.min(Math.max(8, fr.top - 4), Math.max(8, innerHeight - openSub.offsetHeight - 8));
+  openSub.style.left = left + 'px';
+  openSub.style.top = top + 'px';
+  $('#fOpen').classList.add('sub-on');
+  $('#fOpen').setAttribute('aria-expanded', 'true');
+}
+$('#fOpen').addEventListener('pointerenter', showOpenSub);
+$('#fOpen').addEventListener('click', e => { e.stopPropagation(); showOpenSub(); });
+$('#popFile').addEventListener('pointerover', e => {
+  const it = e.target.closest('.pitem');
+  if (it && it.id !== 'fOpen') { clearTimeout(openSubT); openSubT = setTimeout(hideOpenSub, 120); }
+});
+openSub.addEventListener('pointerenter', () => clearTimeout(openSubT));
+openSub.addEventListener('click', async e => {
+  const b = e.target.closest('[data-open], [data-open-path]'); if (!b) return;
+  closePops();
+  if (b.dataset.open === 'browse') {
+    if (isTauri()) {
+      try {
+        const p = await pickDocumentPath();
+        if (p) await openNewWindow({ path: p });
+      } catch (err) { toast('A fájl nem nyitható meg: ' + errText(err)); }
+    } else doOpen();
+    return;
+  }
+  const path = b.dataset.openPath;
+  if (!path) return;
+  if (isTauri()) {
+    try { await openNewWindow({ path }); }
+    catch (err) { toast('A fájl nem nyitható meg: ' + errText(err)); }
+  } else openRecent(path);
+});
 $('#fImport').addEventListener('click', doImportDocx);
 /* Markdown: import (a new, unsaved document in the selected template) and export – without pictures */
 $('#fImportMd').addEventListener('click', async () => {
@@ -137,6 +194,7 @@ function showShortcuts() {
     ['Nézet', [[`${M}+ +`, 'Nagyítás'], [`${M}+ −`, 'Kicsinyítés'], [`${M}+0`, 'Illesztés az ablakhoz'], [`${M}+görgetés`, 'Nagyítás az egérrel'], ['F1', 'Ez a súgó'], ['Esc', 'Menü, ablak bezárása']]]
   ];
   const tips = [
+    'A jobb felső sarokban található Sablon panelben kész sablonok (pl. Sima, Feladatsor, Színes) közül választhatsz, vagy sajátot is szerkeszthetsz.',
     'Másolt TeX-szöveg ($…$, $$…$$, \\(…\\), \\[…\\], \\begin{align}…) beillesztéskor magától képletté alakul; a Wordből és weboldalakról másolt képletek is.',
     'A Word-dokumentumok a Fájl menüből importálhatók: a szöveg, a képletek (MathType és Word), a táblázatok és a bekezdéshez kötött képek átkerülnek.',
     'A hibás képlet pirosan látszik; ha fölé viszed az egeret, magyarul kiírja, mi a hiba. A PDF előtt a program szól, ha van ilyen.',
@@ -164,7 +222,8 @@ async function windowTheme() {
   try { const { getCurrentWindow } = await import('@tauri-apps/api/window'); await getCurrentWindow().setTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'); } catch (e) { /* not available */ }
 }
 themeLabel(); windowTheme();
-$('#fHome').addEventListener('click', () => { closePops(); if (typeof flushHF === 'function') flushHF(); sessionOpen = true; clearTimeout(autoT); saveLocal(); showHome(true); });
+if ($('#fVer')) $('#fVer').textContent = 'v' + APP_VERSION;
+$('#fUpdates')?.addEventListener('click', () => { closePops(); openLink('https://github.com/mr-kardos/matekos-doksi/releases'); });
 $('#expPdf').addEventListener('click', doPdf);
 $('#expPrint').addEventListener('click', doPrint);
 $('#bZoom').addEventListener('click', e => showPop('popZoom', e.currentTarget));

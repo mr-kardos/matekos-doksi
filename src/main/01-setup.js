@@ -26,7 +26,7 @@ import { drawMarks, setCellFilter } from './marks.js';
 import { spellPlugin, setSpellEnabled, suggestions, addToDictionary, ignoreWord, hideSpell, showSpell, getUserWords, addUserWord, removeUserWord, resetIgnored, onSpellError } from './spell.js';
 import { Pagination } from './editor/pagination.js';
 import { buildPDF } from './pdf.js';
-import { isTauri, safeName, saveFileAs, DocumentError, parseDocumentFile, fileState, reopenWithDialog, saveDocument, openDocumentFile, openPathFile, watchOpenedFiles, savePdfBlob, printPdfBlob, cleanupOldPrintPdfs, openNewWindow, setCurrentPath, getCurrentPath, currentFileName, titleOfFile, renameCurrentFile, currentFileExists, autosave, loadAutosave, recoverableDrafts, refreshDrafts, peekDraft, deleteDraft, dropDraft, shelveDraft, recentFiles, forgetRecent, pickDocx, saveTemplateFile, openTemplateFile, pickMarkdown, saveMarkdown, templateFilePath, updateTemplateFile } from './files.js';
+import { isTauri, safeName, saveFileAs, DocumentError, parseDocumentFile, fileState, reopenWithDialog, saveDocument, openDocumentFile, pickDocumentPath, openPathFile, watchOpenedFiles, savePdfBlob, printPdfBlob, cleanupOldPrintPdfs, openNewWindow, setCurrentPath, getCurrentPath, currentFileName, titleOfFile, renameCurrentFile, currentFileExists, autosave, loadAutosave, recoverableDrafts, refreshDrafts, peekDraft, deleteDraft, dropDraft, shelveDraft, recentFiles, forgetRecent, pickDocx, saveTemplateFile, openTemplateFile, pickMarkdown, saveMarkdown, templateFilePath, updateTemplateFile } from './files.js';
 import { importMarkdown, exportMarkdown } from './markdown.js';
 import { exportLatex } from './latex.js';
 import { importDocx } from './importDocx.js';

@@ -164,7 +164,7 @@ addEventListener('resize', () => { applyZoom(); closePops(); thumbsSoon(); });
 ws.addEventListener('scroll', () => { if (openPop && openPop.id === 'popFind') return; closePops(); }, { passive: true });   // find stays open while it scrolls to the matches
 function quitBox() {
   return dialogBox('A dokumentumban nem mentett módosítások vannak. Kilépsz mentés nélkül?', [
-    { label: 'Mégse', value: 'stay' }, { label: 'Mentés és kilépés', value: 'save', cls: 'primary' }, { label: 'Kilépés mentés nélkül', value: 'quit', cls: 'danger' }
+    { label: 'Mégse', value: 'stay' }, { label: 'Mentés és kilépés', value: 'save', cls: 'primary' }, { label: 'Kilépés mentés nélkül', value: 'quit' }
   ], 'save', 'stay');
 }
 

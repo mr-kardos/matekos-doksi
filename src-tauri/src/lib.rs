@@ -294,9 +294,13 @@ fn rename_document(app: tauri::AppHandle, from: String, to: String) -> Result<()
 /// Open a fresh editor window so teachers can view a workbook alongside a worksheet they are writing.
 /// Must be `async` so Tauri runs it off the Windows WebView2 main UI thread (a sync command deadlocks `build()`).
 #[tauri::command]
-async fn open_new_window(app: tauri::AppHandle) -> Result<String, String> {
+async fn open_new_window(app: tauri::AppHandle, query: Option<String>) -> Result<String, String> {
     let label = format!("win-{}", NEXT_WIN.fetch_add(1, Ordering::Relaxed));
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
+    let url = match query {
+        Some(q) if !q.is_empty() => format!("index.html{}", q),
+        _ => "index.html".to_string(),
+    };
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url.into()))
         .title("Matekos Doksi")
         .inner_size(1440.0, 900.0)
         .min_inner_size(600.0, 480.0)

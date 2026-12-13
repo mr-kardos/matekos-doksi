@@ -261,21 +261,22 @@
   <button class="pitem" data-rule="none">Vonalak eltávolítása</button>
 </div>
 <div class="pop" id="popFile" hidden>
-  <button class="pitem mitem" id="fNew"><span class="cico" data-icon="fileNew"></span><span class="clbl">Új dokumentum</span></button>
-  <button class="pitem mitem" id="fNewWin"><span class="cico" data-icon="fileNew"></span><span class="clbl">Új ablak</span></button>
-  <button class="pitem mitem" id="fOpen"><span class="cico" data-icon="folderOpen"></span><span class="clbl">Megnyitás…</span><span class="phint">Ctrl/⌘+O</span></button>
+  <button class="pitem mitem" id="fNew"><span class="cico" data-icon="fileNew"></span><span class="clbl">Új dokumentum</span><span class="phint">Ctrl/⌘+N</span></button>
+  <button class="pitem mitem" id="fOpen" aria-haspopup="menu" aria-expanded="false"><span class="cico" data-icon="folderOpen"></span><span class="clbl">Megnyitás</span><span class="phint">Ctrl/⌘+O</span><span class="subarr" data-icon="chevR"></span></button>
   <button class="pitem mitem" id="fImport"><span class="cico" data-icon="fileImport"></span><span class="clbl">Word-dokumentum importálása (.docx)…</span></button>
   <button class="pitem mitem" id="fImportMd"><span class="cico" data-icon="fileImport"></span><span class="clbl">Markdown importálása (.md)…</span></button>
   <div class="psep"></div>
-  <button class="pitem mitem" id="fHelp"><span class="cico" data-icon="help"></span><span class="clbl">Súgó és billentyűparancsok</span><span class="phint">F1</span></button>
   <button class="pitem mitem" id="fTheme"></button>
-  <button class="pitem mitem" id="fHome"><span class="cico" data-icon="home"></span><span class="clbl">Kezdőképernyő</span></button>
+  <button class="pitem mitem" id="fHelp"><span class="cico" data-icon="help"></span><span class="clbl">Súgó és billentyűparancsok</span><span class="phint">F1</span></button>
+  <button class="pitem mitem" id="fUpdates"><span class="cico" data-icon="update"></span><span class="clbl">Frissítések keresése</span><span class="phint" id="fVer"></span></button>
 </div>
-<div class="pop" id="popExport" hidden>
-  <button class="pitem" id="expPdf">PDF – pontosan úgy, ahogy a képernyőn látszik</button>
-  <button class="pitem" id="expMd">Markdown (.md) – szöveg, képletek, listák, táblázatok (képek nélkül)</button>
-  <button class="pitem" id="expTex">LaTeX (.tex) – szöveg, képletek, listák, táblázatok, képek (Overleafhez is)</button>
-  <button class="pitem" id="expPrint">Nyomtatás… <span class="phint">Ctrl/⌘+P</span></button>
+<div class="pop menu" id="popOpenSub" hidden></div>
+<div class="pop menu" id="popExport" hidden>
+  <button class="pitem mitem" id="expPdf"><span class="cico" data-icon="filePdf"></span><span class="clbl">PDF</span></button>
+  <button class="pitem mitem" id="expMd"><span class="cico" data-icon="fileMd"></span><span class="clbl">Markdown (.md)</span><span class="phint">képek nélkül</span></button>
+  <button class="pitem mitem" id="expTex"><span class="cico" data-icon="fileTex"></span><span class="clbl">LaTeX (.tex)</span></button>
+  <div class="psep"></div>
+  <button class="pitem mitem" id="expPrint"><span class="cico" data-icon="print"></span><span class="clbl">Nyomtatás…</span><span class="phint">Ctrl/⌘+P</span></button>
 </div>
 <div class="pop" id="popSave" hidden>
   <button class="pitem" id="fSaveAs">Mentés másként… <span class="phint">Ctrl/⌘+Shift+S</span></button>
