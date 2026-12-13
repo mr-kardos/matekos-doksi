@@ -1,4 +1,4 @@
-# Matekos Doksi 1.4.4
+# Matekos Doksi 1.4.5
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**

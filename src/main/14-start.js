@@ -2,6 +2,7 @@
 /* Start                                                               */
 /* ------------------------------------------------------------------ */
 (async function init() {
+  fontsReady = loadFonts();
   $('#homeVer').textContent = 'v' + APP_VERSION;
   $('.home-logo-img').src = APP_ICON;
   if (lsGet(LSK.panel) === '0') { mainEl.classList.add('noprops'); document.body.classList.add('noprops-on'); } else $('#bTpl').classList.add('primary');
@@ -46,7 +47,7 @@
   const urlParams = new URLSearchParams(location.search);
   const startAction = urlParams.get('action');
   const startOpenPath = urlParams.get('open');
-  let d = (startAction === 'new' || startOpenPath) ? null : await loadAutosave();
+  let d = await loadAutosave(startAction === 'new' || !!startOpenPath);
   // the last session ended with "quit without saving": the document is opened again from its file
   if (d && d.reopen && !(d.doc || d.html)) {
     let r = null; try { r = await openPathFile(d.reopen); } catch (e) { r = null; }
@@ -80,7 +81,7 @@
     resumeLabel = 'mintadokumentum';
   }
   setStatus();
-  loadFonts().then(() => relayout(0));
+  fontsReady.then(() => relayout(0));
   document.fonts && document.fonts.addEventListener && document.fonts.addEventListener('loadingdone', () => { invalidateListGaps(); relayout(30); if (tpl.hyphenate) { hyDone = new WeakMap(); hyphenSoon(400); } });
   mathReady.then(() => { relayout(100); if (tpl.hyphenate) { hyDone = new WeakMap(); hyphenSoon(600); } });
   // the app starts on the home screen – unless opened with ?action=new, ?open=<path>, or by double-clicking a document

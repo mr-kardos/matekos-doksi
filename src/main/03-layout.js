@@ -457,13 +457,15 @@ function styleCSS() {
 }
 /** Mathematical signs typed as text (=, +, <, °, parentheses…) are drawn with the glyphs of the formulas: the symbol
  *  font is made from the document's math font, at the size the formulas are drawn next to this text font. */
-let symbolsFor = '';
+let symbolsFor = '', fontsReady = Promise.resolve();
 function symbolsSoon(fs) {
   if (symbolsFor === fs.math + '|' + fs.text) return;
   symbolsFor = fs.math + '|' + fs.text;
   const fam = fs.text === 'bonum' ? 'TeX Gyre Bonum' : 'MP ' + fs.text;
   (async () => {
     try {
+      if (fs.text === 'bonum') await fontsReady;
+      else await loadTextFamily(fs.text);
       await document.fonts.load(`16px "${fam}"`);
       // formulas are drawn to the x-height of the text around them: MathJax divides by its own font.params.x_height
       const probe = document.createElement('span');

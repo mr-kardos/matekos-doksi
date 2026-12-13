@@ -118,3 +118,16 @@ test('safeName guards Windows reserved names, parseDocumentFile handles UTF-8 BO
   await assert.rejects(() => m.savePdfBlob(new Blob([]), 'x'), /asztali/);
   await assert.rejects(() => m.openNewWindow(), /asztali/);
 });
+
+test('loadAutosave(true) claims a fresh slot so autosave succeeds in new windows without stealing existing drafts', async () => {
+  crashAll();
+  const W1 = await win(); await W1.m.loadAutosave();
+  await W1.m.autosave({ title: 'Régi piszkozat', doc: docOf(text('megmarad')), dirty: true });
+  crashAll();
+
+  const W2 = await win();
+  const prev = await W2.m.loadAutosave(true);
+  assert.equal(prev, null, 'fresh window does not load previous session doc');
+  assert.equal(await W2.m.autosave({ title: 'Megnyitott fájl', doc: docOf(text('új ablak')), dirty: false }), true, 'autosave succeeds in fresh window');
+  assert.ok(W2.m.recoverableDrafts().some(d => d.title === 'Régi piszkozat'), 'existing dirty draft stays recoverable');
+});

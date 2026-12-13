@@ -342,8 +342,10 @@ export function autosave(value) {
   saveChain = saveChain.then(run, run).catch(() => false);
   return saveChain;
 }
-/** Start-up: the state this window continues with ({title, tpl, doc, …, path, dirty} or null). */
-export async function loadAutosave() {
+/** Start-up: the state this window continues with ({title, tpl, doc, …, path, dirty} or null).
+ *  fresh = true: always claim a brand-new slot (used when opening a new blank document or a specific file in a new window,
+ *  so autosave works without stealing another closed window's draft). */
+export async function loadAutosave(fresh = false) {
   let db = null;
   try {
     db = await idb();
@@ -352,9 +354,20 @@ export async function loadAutosave() {
     const old = await req(store('readonly').get('last'));
     if (old) { await writeSlot(db, newSlot(), old, new Set(), new Map()); await req(store('readwrite').delete('last')); }
 
-    let own = null; try { own = sessionStorage.getItem(SLOT_KEY); } catch (e) { own = null; }
+    let own = null; try { own = fresh ? null : sessionStorage.getItem(SLOT_KEY); } catch (e) { own = null; }
     drafts = [];
     const ids = (await req(store('readonly').getAllKeys())).filter(k => typeof k === 'string' && k.startsWith('doc:')).map(k => k.slice(4));
+    if (fresh) {
+      slot = newSlot();
+      await claim(slot, true);
+      try { sessionStorage.setItem(SLOT_KEY, slot); } catch (e) { /* ignore */ }
+      const live = await liveSlots(), free = [];
+      for (const id of ids) if (id !== slot && !live.has(id)) { const v = await req(store('readonly').get('doc:' + id)); if (v) free.push({ id, v }); }
+      free.sort((a, b) => (b.v.at || 0) - (a.v.at || 0));
+      for (const { id, v } of free) { if (v.dirty && (v.doc || v.html)) drafts.push(draftInfo(id, v)); }
+      wrote = new Set(); mediaIds = new Map();
+      return null;
+    }
     if (own) {
       slot = own;
       // await lock on reload (bounded so a duplicated tab / mock lock never deadlocks)
