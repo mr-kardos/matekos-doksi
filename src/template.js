@@ -38,7 +38,7 @@ export const DEFAULT_TPL = {
     h3: style({ size: 13.5, bold: true, line: 1.3, spaceBefore: 6, spaceAfter: 4, keepNext: true })
   },
   lists: { bullet: '•', num: 'decimal', contextual: true },
-  hunTrig: true, decComma: true, displayInline: true
+  hunTrig: true, decComma: true, displayInline: true, mathWrap: true, mathJustify: true
 };
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -80,6 +80,8 @@ export function normalizeTpl(t) {
   out.pageW = clampNum(out.pageW, 30, 1000, 210);
   out.pageH = clampNum(out.pageH, 30, 1000, 297);
   out.startPage = Math.max(1, Math.round(clampNum(out.startPage, 1, 99999, 1)));
+  out.mathWrap = out.mathWrap !== false;
+  out.mathJustify = out.mathJustify !== false;
   // older templates: header/footer used to start at the text margins
   if (t && t.margins && t.hfLeft == null) { out.hfLeft = (+t.margins.left || 25) + (+t.gutter || 0); out.hfRight = +t.margins.right || 25; }
   // v1 templates had a single header/footer and wm.on

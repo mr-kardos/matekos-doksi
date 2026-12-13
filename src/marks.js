@@ -40,7 +40,7 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
     const r = t.getBoundingClientRect(), h = parseFloat(getComputedStyle(t.parentElement).fontSize) || 16;
     const end = t.dataset.stop ? String(+t.dataset.stop).replace('.', ',') : cm((r.right - col.left) / scale);
     const blk = t.closest('p,h1,h2,h3');
-    const cls = 'tab' + (isSel(blk) ? ' sel' : '') + (blk && blk.hasAttribute('data-tabs') ? ' diff' : '');
+    const cls = 'tab' + (isSel(blk) ? ' mk-sel' : '') + (blk && blk.hasAttribute('data-tabs') ? ' diff' : '');
     put(cls, X(r.left), Y(r.bottom) - h * 0.45, `<s>tab</s><b>${end}</b>`, `width:${Math.max(18, r.width / scale)}px`);
   }
   // table cells with hidden borders: dashed lines
@@ -120,7 +120,7 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
         const lead = sideOf(g) === 'lft' ? row.reduce((m, o) => o.x < m.x ? o : m, row[0]) : row.reduce((m, o) => o.x + o.w > m.x + m.w ? o : m, row[0]);
         const label = g === lead ? `<i>${row.map(o => o.t).join(' · ')}</i>` : '';
         const diffCls = (g === lead ? row.some(o => o.diff) : g.diff) ? ' diff' : '';
-        out.push(`<span class="mk-ind ${g.cls}${bSel ? ' sel' : ''}${diffCls}" style="left:${g.x}px;top:${g.y}px;width:${g.w}px">${label}</span>`);
+        out.push(`<span class="mk-ind ${g.cls}${bSel ? ' mk-sel' : ''}${diffCls}" style="left:${g.x}px;top:${g.y}px;width:${g.w}px">${label}</span>`);
       });
     }
     // differences from the template's paragraph style
@@ -138,7 +138,7 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
       const own = (v, k) => v != null && st && Math.abs(+v - (+st[k] || 0)) > 0.01;
       if (Math.abs(csb) > 0.05) (own(sb, 'spaceBefore') ? notes : same).push('előtte ' + fmt(csb) + ' pt');
       if (Math.abs(csa) > 0.05) (own(sa, 'spaceAfter') ? notes : same).push('utána ' + fmt(csa) + ' pt');
-      if (opts.para && (notes.length || same.length)) out.push(`<span class="mk-devs${inCell ? ' incell' : ''}${bSel ? ' sel' : ''}" style="left:${inCell ? X(br.right) - 2 : X(br.right) + 22}px;top:${Y(br.top) + 1}px">${notes.length ? `<span class="mk-dev">${notes.join(' · ')}</span>` : ''}${same.length ? `<span class="mk-same">${same.join(' · ')}</span>` : ''}</span>`);
+      if (opts.para && (notes.length || same.length)) out.push(`<span class="mk-devs${inCell ? ' incell' : ''}${bSel ? ' mk-sel' : ''}" style="left:${inCell ? X(br.right) - 2 : X(br.right) + 22}px;top:${Y(br.top) + 1}px">${notes.length ? `<span class="mk-dev">${notes.join(' · ')}</span>` : ''}${same.length ? `<span class="mk-same">${same.join(' · ')}</span>` : ''}</span>`);
       // text runs with their own font, size or letter spacing
       if (opts.text && st && !inCell) for (const sp of b.querySelectorAll('span[style]')) {
         if (sp.closest(SKIP)) continue;
@@ -149,7 +149,7 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
         if (!n2.length) continue;
         const rs = Array.from(sp.getClientRects()).filter(q => q.width > 0);
         const label = esc(n2.join(' · '));
-        rs.forEach((q, k) => out.push(`<span class="mk-run${bSel ? ' sel' : ''}" style="left:${X(q.left)}px;top:${Y(q.top)}px;width:${q.width / scale}px;height:${q.height / scale}px">${k === 0 ? `<i>${label}</i>` : ''}</span>`));
+        rs.forEach((q, k) => out.push(`<span class="mk-run${bSel ? ' mk-sel' : ''}" style="left:${X(q.left)}px;top:${Y(q.top)}px;width:${q.width / scale}px;height:${q.height / scale}px">${k === 0 ? `<i>${label}</i>` : ''}</span>`));
       }
     }
   }

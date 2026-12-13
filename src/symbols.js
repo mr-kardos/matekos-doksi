@@ -9,9 +9,9 @@ export const SYM_TEXT = '=<>≤≥≠≈≡∼≅∝' + '+−±∓×÷⋅·∘' 
 const CPS = [...SYM_TEXT].map(c => c.codePointAt(0));
 const SET = new Set(CPS);
 /** Is this character drawn from the symbol font? */
-/** Signs that a text font draws in its own style when it has no math version (Lato, Roboto…): primes, percent,
- *  brackets. Degree glyphs (° ˚ º) always use the math font's \degree glyph. */
-const TEXTISH = new Set([...'′″‴%()[]{}|'].map(c => c.codePointAt(0)));
+/** Signs that a text font draws in its own style when it has no math version (Lato, Roboto…): degree, primes, percent,
+ *  brackets. Fonts with a math version (the font sets) take these from the formulas too. */
+const TEXTISH = new Set([...'°˚º′″‴%()[]{}|'].map(c => c.codePointAt(0)));
 /** Is this character drawn from the symbol font? mathFamily: the text font has a math version (Bonum, Pagella…). */
 export const isSymbol = (cp, mathFamily = true) => SET.has(cp) && !!fonts && (mathFamily || !TEXTISH.has(cp));
 /** TeX using every sign above, so the math font's parts holding them are loaded before the font is made. */

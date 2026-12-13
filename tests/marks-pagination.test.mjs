@@ -477,11 +477,11 @@ test('marks.js applies selected fill (.sel), orange diff (.diff) for non-0.8cm i
   // p1: pinned image at y=400 must NOT pull p1's indent label away from y=60
   assert.equal(parseFloat(inds[0].style.top), 60, 'pinned image anchor does not shift indent label to wrong paragraph');
   assert.ok(!inds[0].classList.contains('diff'), '0.8 cm left indent is not marked orange (.diff)');
-  assert.ok(!inds[0].classList.contains('sel'), 'unselected paragraph label does not have .sel');
-  // p2: 1.2 cm left indent is marked .diff (orange) and .sel (filled)
+  assert.ok(!inds[0].classList.contains('mk-sel'), 'unselected paragraph label does not have .mk-sel');
+  // p2: 1.2 cm left indent is marked .diff (orange) and .mk-sel (filled)
   assert.equal(parseFloat(inds[1].style.top), 210);
   assert.ok(inds[1].classList.contains('diff'), 'non-0.8 cm left indent is marked orange (.diff)');
-  assert.ok(inds[1].classList.contains('sel'), 'selected paragraph label has .sel');
+  assert.ok(inds[1].classList.contains('mk-sel'), 'selected paragraph label has .mk-sel');
   const devs = layer.querySelector('.mk-devs');
-  assert.ok(devs && devs.classList.contains('sel'), 'selected paragraph deviation badge has .sel');
+  assert.ok(devs && devs.classList.contains('mk-sel'), 'selected paragraph deviation badge has .mk-sel');
 });

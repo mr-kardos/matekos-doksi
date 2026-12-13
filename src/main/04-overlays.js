@@ -97,13 +97,25 @@ function drawPicAnchors() {
   if (!byHost.size) { if (layer.innerHTML) layer.innerHTML = ''; layer._key = ''; return; }
   const g = geometry(tpl);
   const edLeft = toStack(v.dom.getBoundingClientRect()).x;
+  // measure left-margin lektor labels once so anchors shift left of them instead of covering them
+  const indLabels = showMarks ? [...$('#marksLayer').querySelectorAll('.mk-ind.lft i')].map(el => toStack(el.getBoundingClientRect())) : [];
   let html = '';
   for (const entry of byHost.values()) {
     const hr = toStack(entry.host.getBoundingClientRect());
     const padT = parseFloat(getComputedStyle(entry.host).paddingTop) || 0;
     const y = hr.y + padT;
     const pg = Math.max(0, Math.min(pageCount - 1, Math.floor(y / g.P)));
-    const x = Math.max(g.sheetX(pg) + 4 * inv, edLeft - 24 * inv);
+    const aSize = 18 * inv;
+    let x = Math.max(g.sheetX(pg) + 4 * inv, edLeft - 24 * inv);
+    if (indLabels.length) {
+      let minL = Infinity;
+      for (const lr of indLabels) {
+        if (lr.y < y + aSize + 2 && lr.y + lr.h > y - 2 && lr.x < x + aSize + 2 && lr.x + lr.w > x - 2) {
+          if (lr.x < minL) minL = lr.x;
+        }
+      }
+      if (minL < Infinity) x = Math.max(g.sheetX(pg) + 2 * inv, minL - aSize - 4 * inv);
+    }
     const cls = 'pic-anchor' + (entry.inSel ? ' in-sel' : entry.on ? ' on' : '');
     const tip = entry.count > 1
       ? `${entry.count} kép horgonya – a bekezdés törlése a képeket is törli (kattints a kijelöléshez)`

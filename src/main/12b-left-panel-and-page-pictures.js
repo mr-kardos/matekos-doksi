@@ -12,7 +12,7 @@ props.addEventListener('click', e => {
 
 /* page list: a live miniature of every page; click = go to the page */
 let thumbT = 0, curPage = 0;
-function thumbsSoon(now) { clearTimeout(thumbT); thumbT = setTimeout(() => { renderThumbs(); renderHeads(); }, now ? 0 : 450); }
+function thumbsSoon(now) { clearTimeout(thumbT); thumbT = setTimeout(() => { renderThumbs(); renderHeads(); }, now ? 0 : 1200); }
 /* the left panel's other view: the headings of the document (Főcím, Cím, Alcím) with their page – a click goes there */
 let navMode = load('matekosdoksi.nav') === 'heads' ? 'heads' : 'pages';
 function setNav(m) {
@@ -145,24 +145,32 @@ function renderThumbs() {
       try { const pg = Math.max(0, Math.min(pageCount - 1, Math.floor(((editor.view.coordsAtPos(at[id]).top - top0) / scale + g.mt) / g.P))); cmtN[pg] = (cmtN[pg] || 0) + 1; } catch (e) { /* skipped */ }
     }
   }
+  const firstFrame = plist.querySelector('.frame');
+  const knownK = firstFrame && firstFrame.clientWidth > 0 ? firstFrame.clientWidth / (g.W || 794) : 0;
   const cache = [];
   for (let i = 0; i < pageCount; i++) {
     const P = pageParts(i, E), sig = P.sig + '|' + (cmtN[i] || 0);
     const old = thumbCache[i];
     if (old && old.sig === sig) { old.node.classList.toggle('cur', i === curPage); nodes.push(old.node); cache[i] = old; continue; }
-    const t = document.createElement('div');
+    const tp = pagePicture(i, E, P);
+    if (knownK > 0) { tp._k = knownK; tp.style.transform = `scale(${knownK})`; }
+    // Reuse the existing .thumb element in place so updating a page never shifts or jumps the left panel
+    const t = old && old.node ? old.node : document.createElement('div');
     t.className = 'thumb' + (i === curPage ? ' cur' : ''); t.dataset.i = i;
-    t.innerHTML = `<div class="no">${i + (+tpl.startPage || 1)}</div><div class="frame"></div>`;
-    t.querySelector('.frame').appendChild(pagePicture(i, E, P));
-    if (cmtN[i]) t.querySelector('.frame').insertAdjacentHTML('beforeend', `<span class="cmtmark" title="${cmtN[i]} nyitott megjegyzés ezen az oldalon">${svg('comment')}${cmtN[i]}</span>`);
+    let no = t.querySelector(':scope > .no'), fr = t.querySelector(':scope > .frame');
+    if (!no || !fr) {
+      t.innerHTML = `<div class="no"></div><div class="frame"></div>`;
+      no = t.querySelector(':scope > .no'); fr = t.querySelector(':scope > .frame');
+    }
+    no.textContent = String(i + (+tpl.startPage || 1));
+    fr.replaceChildren(tp);
+    if (cmtN[i]) fr.insertAdjacentHTML('beforeend', `<span class="cmtmark" title="${cmtN[i]} nyitott megjegyzés ezen az oldalon">${svg('comment')}${cmtN[i]}</span>`);
     nodes.push(t); cache[i] = { sig, node: t };
   }
   thumbCache = cache;
-  // only the miniatures that changed are put into the list: an unchanged one stays where it is (taking all of them
-  // out and in again made the browser lay out every miniature anew)
   nodes.forEach((n, i) => { const at = plist.children[i]; if (at !== n) { if (at) plist.insertBefore(n, at); else plist.appendChild(n); } });
   while (plist.children.length > nodes.length) plist.lastElementChild.remove();
-  fitThumbs();
+  if (!knownK) fitThumbs();
   if (spreadOn) spreadSoon();
 }
 /** Miniature size follows the panel width at once (only a scale on each page picture – no re-render while dragging;

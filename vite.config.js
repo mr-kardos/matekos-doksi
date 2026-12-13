@@ -36,7 +36,7 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   plugins: [joinedParts()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true },
+  server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
   // the spell checker's WebAssembly file is found next to its module – pre-bundling moved the module and broke that
   // (dev server only; the built app was fine)
   optimizeDeps: { exclude: ['hunspell-wasm'] },

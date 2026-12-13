@@ -293,30 +293,43 @@ editor.view.dom.addEventListener('kv-pin', pinsSoon);
 let showMarks = load('matekosdoksi.marks') === '1', marksRaf = 0;
 // what the eye mode shows (the menu next to the eye button): text formatting, paragraph formatting, formulas highlighted
 const marksOpts = (() => { try { return { text: true, para: true, math: false, ...JSON.parse(load('matekosdoksi.marksOpts') || '{}') }; } catch (e) { return { text: true, para: true, math: false }; } })();
-function marksSoon() {
-  if (marksRaf) return;
-  marksRaf = requestAnimationFrame(() => {
-    marksRaf = 0;
-    const l = $('#marksLayer');
-    if (!showMarks) { l.innerHTML = ''; return; }
-    const selBlocks = new Set();
-    try {
-      const st = editor.state, sel = st.selection;
-      if (sel.empty) {
-        const $f = sel.$from;
-        if ($f.depth) { const d = editor.view.nodeDOM($f.before()); if (d && d.nodeType === 1) selBlocks.add(d); }
-      } else {
-        st.doc.nodesBetween(sel.from, sel.to, (n, pos) => {
-          if (n.type.name === 'paragraph' || n.type.name === 'heading') {
-            const d = editor.view.nodeDOM(pos);
-            if (d && d.nodeType === 1) selBlocks.add(d);
-            return false;
-          }
-        });
-      }
-    } catch (e) { /* ignore */ }
-    drawMarks(l, editor.view.dom, stack, scale, tpl.styles, (css => { const f = familyFromCSS(css); return f ? familyLabel(f).replace(/ \(.*\)$/, '') : css.split(',')[0].replace(/['"]/g, ''); }), tpl.preset === 'ures', marksOpts, selBlocks);
-  });
+let marksT = 0;
+function marksSoon(delay = 0) {
+  if (!showMarks) {
+    if (marksT) { clearTimeout(marksT); marksT = 0; }
+    if (marksRaf) { cancelAnimationFrame(marksRaf); marksRaf = 0; }
+    const l = $('#marksLayer'); if (l && l.innerHTML) l.innerHTML = '';
+    return;
+  }
+  const run = () => {
+    marksT = 0;
+    if (marksRaf) return;
+    marksRaf = requestAnimationFrame(() => {
+      marksRaf = 0;
+      const l = $('#marksLayer');
+      if (!showMarks) { l.innerHTML = ''; return; }
+      const selBlocks = new Set();
+      try {
+        const st = editor.state, sel = st.selection;
+        if (sel.empty) {
+          const $f = sel.$from;
+          if ($f.depth) { const d = editor.view.nodeDOM($f.before()); if (d && d.nodeType === 1) selBlocks.add(d); }
+        } else {
+          st.doc.nodesBetween(sel.from, sel.to, (n, pos) => {
+            if (n.type.name === 'paragraph' || n.type.name === 'heading') {
+              const d = editor.view.nodeDOM(pos);
+              if (d && d.nodeType === 1) selBlocks.add(d);
+              return false;
+            }
+          });
+        }
+      } catch (e) { /* ignore */ }
+      drawMarks(l, editor.view.dom, stack, scale, tpl.styles, (css => { const f = familyFromCSS(css); return f ? familyLabel(f).replace(/ \(.*\)$/, '') : css.split(',')[0].replace(/['"]/g, ''); }), tpl.preset === 'ures', marksOpts, selBlocks);
+      drawPicAnchors();
+    });
+  };
+  if (delay > 0) { clearTimeout(marksT); marksT = setTimeout(run, delay); }
+  else { if (marksT) { clearTimeout(marksT); marksT = 0; } run(); }
 }
 function applyZoom() {
   const g = geometry(tpl);
@@ -452,11 +465,12 @@ function symbolsSoon(fs) {
   (async () => {
     try {
       await document.fonts.load(`16px "${fam}"`);
-      // formulas are drawn to the x-height of the text around them (MathJax counts 1 ex = 0.5 em)
+      // formulas are drawn to the x-height of the text around them: MathJax divides by its own font.params.x_height
       const probe = document.createElement('span');
-      probe.style.cssText = `position:absolute;left:-9999px;visibility:hidden;display:inline-block;height:1px;width:2ex;font:100px "${fam}"`;
-      document.body.appendChild(probe); const k = probe.getBoundingClientRect().width / 100 || 1; probe.remove();
+      probe.style.cssText = `position:absolute;left:-9999px;visibility:hidden;display:inline-block;height:1px;width:1ex;font:100px "${fam}"`;
+      document.body.appendChild(probe); const textEx = probe.getBoundingClientRect().width / 100 || 0.5; probe.remove();
       const glyphs = await mathGlyphs(fs.math === 'bonum' ? null : fs.math, SYM_FORCE);
+      const k = textEx / (glyphs.xHeight || 0.5);
       if (symbolsFor === fs.math + '|' + fs.text && setSymbolGlyphs(fs.math, glyphs, k)) { await document.fonts.ready; relayout(30); }
     } catch (e) { console.warn('symbols', e); }
   })();
@@ -507,8 +521,8 @@ function applyTpl(rerenderMath) {
     editor.view.dispatch(editor.state.tr.setMeta('listDefaults', true).setMeta('addToHistory', false));
   }
   hfRenderCache();
-  if (mathOpts.hunTrig !== tpl.hunTrig || mathOpts.decComma !== tpl.decComma || mathOpts.displayInline !== tpl.displayInline || rerenderMath) {
-    mathOpts.hunTrig = tpl.hunTrig; mathOpts.decComma = tpl.decComma; mathOpts.displayInline = tpl.displayInline; clearMathCache();
+  if (mathOpts.hunTrig !== tpl.hunTrig || mathOpts.decComma !== tpl.decComma || mathOpts.displayInline !== tpl.displayInline || mathOpts.mathWrap !== (tpl.mathWrap !== false) || mathOpts.mathJustify !== (tpl.mathJustify !== false) || rerenderMath) {
+    mathOpts.hunTrig = tpl.hunTrig; mathOpts.decComma = tpl.decComma; mathOpts.displayInline = tpl.displayInline; mathOpts.mathWrap = tpl.mathWrap !== false; mathOpts.mathJustify = tpl.mathJustify !== false; clearMathCache();
     repaintMath(true);
   } else requestAnimationFrame(() => repaintMath(false));    // a style's font / weight may have changed
   applyLayout(pageCount);

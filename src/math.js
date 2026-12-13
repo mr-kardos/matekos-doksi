@@ -2,7 +2,7 @@
 // glyph outlines verified identical to the official texgyrebonum-math.otf v1.005, see tools/).
 let ready = false, readyResolve;
 export const mathReady = new Promise(r => { readyResolve = r; });
-export const opts = { hunTrig: true, decComma: true, displayInline: true };
+export const opts = { hunTrig: true, decComma: true, displayInline: true, mathWrap: true, mathJustify: true };
 
 let activeFont = null;
 export const activeMathFont = () => activeFont;
@@ -175,7 +175,7 @@ export async function mathGlyphs(key, force) {
   await renderSVG(force, false, false, false, other ? key : null);
   await renderSVG(force, false, true, false, other ? key : null);
   const font = other ? (await docFor(key)).out.font : window.MathJax.startup.output.font;
-  return { normal: font.variant.normal.chars, bold: font.variant.bold.chars, sup: font.params && font.params.sup1, shapes: await supShapes(other ? key : null, font) };
+  return { normal: font.variant.normal.chars, bold: font.variant.bold.chars, sup: font.params && font.params.sup1, xHeight: (font.params && font.params.x_height) || 0.5, shapes: await supShapes(other ? key : null, font) };
 }
 /** Primes and the degree sign as a formula draws them after a digit (0'0, 0''0, 0'''0, 0^{\circ}0): the glyph MathJax
  *  uses there (a prime has its own superscript shape), its scale, its place after the digit and the room after it – read
@@ -306,21 +306,22 @@ export function hun(tex, display, bold) {
 
 const cache = new Map();   // key -> Promise<{html,error} | null>
 const done = new Map();    // key -> finished result, used synchronously so re-created views never flicker
-const keyOf = (tex, display, bold, wrap, font) => (display ? 'D' : 'I') + (bold ? 'B' : '') + (wrap ? 'W' : '') + (font && font !== activeFont ? '@' + font : '') + (opts.hunTrig ? 1 : 0) + (opts.decComma ? 1 : 0) + (opts.displayInline ? 1 : 0) + '|' + tex;
+const keyOf = (tex, display, bold, wrap, font) => (display ? 'D' : 'I') + (bold ? 'B' : '') + (wrap && opts.mathWrap ? 'W' : '') + (opts.mathJustify ? 'J' : '') + (font && font !== activeFont ? '@' + font : '') + (opts.hunTrig ? 1 : 0) + (opts.decComma ? 1 : 0) + (opts.displayInline ? 1 : 0) + '|' + tex;
 let queue = Promise.resolve();
 /** wrap: the formula may break into lines (after =, +, −, relations…) at the edge of its text box. */
 export function renderSVG(tex, display, bold, wrap, font) {
   tex = cleanTeX(tex);
-  const key = keyOf(tex, display, bold, wrap, font);
+  const effWrap = !!wrap && opts.mathWrap !== false;
+  const key = keyOf(tex, display, bold, effWrap, font);
   if (cache.has(key)) return cache.get(key);
   // one formula at a time, so the line-break setting belongs to the right formula
   const other = font && font !== activeFont;
   const p = (other
     // another font: its own document and queue; if it cannot be loaded, the presentation's font is used
-    ? convertIn(font, hun(tex, display, bold), display, wrap).catch(e => { console.warn('math font', font, e); return renderSVG(tex, display, bold, wrap, null); })
+    ? convertIn(font, hun(tex, display, bold), display, effWrap).catch(e => { console.warn('math font', font, e); return renderSVG(tex, display, bold, effWrap, null); })
     : (queue = queue.then(() => mathReady).then(() => {
         if (!window.MathJax?.tex2svgPromise) return null;
-        const lb = window.MathJax.startup.output?.options?.linebreaks; if (lb) lb.inline = !!wrap && !display;
+        const lb = window.MathJax.startup.output?.options?.linebreaks; if (lb) lb.inline = effWrap && !display;
         return window.MathJax.tex2svgPromise(hun(tex, display, bold), { display: !!display });
       }).catch(() => null)))
     .then(node => {
@@ -334,11 +335,13 @@ export function renderSVG(tex, display, bold, wrap, font) {
         const l = g.getAttribute('data-latex') || '';
         if (/^\\(left|right|[bB]igg?[lr]?)/.test(l)) { g.setAttribute('stroke', 'currentColor'); g.setAttribute('stroke-width', '36'); g.setAttribute('stroke-linejoin', 'round'); }
       }
-      // wrapping inline formulas: split leading infix operators into their own SVG with a matching <mjx-break> after them,
-      // so justified paragraphs stretch spacing evenly both BEFORE and AFTER math operators (+, -, ×, ÷, =, <, >, …)
-      if (wrap && !display) balanceOperatorBreaks(node);
+      // wrapping inline formulas: either balance operator breaks for even justification, or freeze break spaces when mathJustify is off
+      if (effWrap && !display) {
+        if (opts.mathJustify !== false) balanceOperatorBreaks(node);
+        else freezeBreakSpaces(node);
+      }
       // tall pieces (taller than a line of text with an exponent): room above and below them (see doksi.css)
-      adjustTallSvgs(node, wrap, display);
+      adjustTallSvgs(node, effWrap, display);
       return { html: node.outerHTML, error: false };
     })
     .catch(() => null)
@@ -427,6 +430,17 @@ export function balanceOperatorBreaks(node) {
     const afterBrk = prev.cloneNode(true);
     node.insertBefore(opSvg, svg);
     node.insertBefore(afterBrk, svg);
+  }
+}
+/** Replace justifiable ASCII spaces inside <mjx-break> with non-justifiable zero-width break opportunities + fixed width,
+ *  so wrapping formulas still break across lines without stretching internal spacing in justified paragraphs. */
+export function freezeBreakSpaces(node) {
+  for (const brk of Array.from(node.querySelectorAll('mjx-break'))) {
+    if (brk.hasAttribute('newline') || brk.hasAttribute('prebreak')) continue;
+    const spEm = breakSpaceEm(brk);
+    brk.removeAttribute('size');
+    brk.setAttribute('style', `letter-spacing:0;${spEm > 0.001 ? `padding-left:${spEm.toFixed(4)}em;` : ''}`);
+    brk.textContent = '\u200B';
   }
 }
 const TALL_WRAP_MARGIN_EM = 0.154;

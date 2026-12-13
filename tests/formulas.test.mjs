@@ -11,7 +11,7 @@ for (const k of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'Mutati
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
 after(() => server.close());
-const { hunTexError, autoFences, adjustTallSvgs, balanceOperatorBreaks, primesTeX, boldCells, hun, nextRowTeX, topLevelEq } = await server.ssrLoadModule('/src/math.js');
+const { hunTexError, autoFences, adjustTallSvgs, balanceOperatorBreaks, freezeBreakSpaces, primesTeX, boldCells, hun, nextRowTeX, topLevelEq } = await server.ssrLoadModule('/src/math.js');
 const { cleanPastedHTML, joinPastedTeX, mathmlToTeX, wordEquationToTeX } = await server.ssrLoadModule('/src/paste.js');
 const X = await server.ssrLoadModule('/src/editor/extensions.js');
 const { restartPos } = await server.ssrLoadModule('/src/editor/pagination.js');
@@ -232,4 +232,13 @@ test('balanceOperatorBreaks splits leading infix operators so justified spacing 
   assert.equal(host.children[6].getAttribute('viewBox'), '0 -700 778.2 900');
   assert.equal(host.children[8].getAttribute('viewBox'), '0 -700 544 900');
   assert.equal(host.children[8].querySelector('[data-mml-node="mi"]').getAttribute('transform'), 'translate(0, 0)');
+
+  // freezeBreakSpaces replaces justifiable ASCII spaces with non-justifiable ZWSP + fixed padding
+  const host2 = document.createElement('mjx-container');
+  host2.innerHTML = '<svg></svg><mjx-break size="3"> </mjx-break><svg></svg><mjx-break newline="true"> </mjx-break><svg></svg>';
+  freezeBreakSpaces(host2);
+  const brks = host2.querySelectorAll('mjx-break');
+  assert.equal(brks[0].textContent, '\u200B');
+  assert.ok((brks[0].getAttribute('style') || '').includes('padding-left:0.2222em'));
+  assert.equal(brks[1].textContent, ' ', 'forced newline break is untouched');
 });
