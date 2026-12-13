@@ -15,13 +15,14 @@ const { Editor } = await server.ssrLoadModule('@tiptap/core');
 const { default: StarterKit } = await server.ssrLoadModule('@tiptap/starter-kit');
 const { ListItem } = await server.ssrLoadModule('@tiptap/extension-list');
 const { TextStyle, Color, FontSize } = await server.ssrLoadModule('@tiptap/extension-text-style');
+const { default: TextAlign } = await server.ssrLoadModule('@tiptap/extension-text-align');
 const { TextSelection } = await server.ssrLoadModule('@tiptap/pm/state');
 
 const EMPTY = { type: 'doc', content: [{ type: 'paragraph' }] };
 const ed = new Editor({
   element: document.getElementById('host'), content: EMPTY,
   extensions: [StarterKit.configure({ bulletList: false, orderedList: false, listItem: false, link: false, trailingNode: false }),
-    ListItem, X.KvBulletList, X.KvOrderedList, X.ListMarkers, X.ListItemAttrs, X.ListJoin, X.HunTyping, X.KvImage, X.Hyphens, X.ParaFormat, X.PageBreak, X.KvTable, X.KvTableRow, X.KvTableHeader, X.KvTableCell, X.TabNode, TextStyle, Color, FontSize]
+    ListItem, X.KvBulletList, X.KvOrderedList, X.ListMarkers, X.ListItemAttrs, X.ListJoin, X.HunTyping, X.KvImage, X.Hyphens, X.ParaFormat, X.PageBreak, X.KvTable, X.KvTableRow, X.KvTableHeader, X.KvTableCell, X.TabNode, TextStyle, Color, FontSize, TextAlign.configure({ types: ['paragraph', 'heading'] })]
 });
 /** Type text the way the keyboard does (so the typing rules run). */
 const type = t => { for (const ch of t) { const { from, to } = ed.state.selection; if (!ed.view.someProp('handleTextInput', f => f(ed.view, from, to, ch))) ed.view.dispatch(ed.state.tr.insertText(ch, from, to)); } };
@@ -228,4 +229,39 @@ test('ParaFormat hanging indent sets --pl and negative text-indent without modif
   ed.commands.setContent(html);
   assert.equal(first().attrs.firstLine, -1.5);
   assert.equal(first().attrs.indentLeft, null);
+});
+
+test('KvImage setWrap("ctr") puts image in its own paragraph without blank rows and supports alignment & spacing', () => {
+  const PIC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  ed.commands.setContent({
+    type: 'doc',
+    content: [{
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: 'Előtte ' },
+        { type: 'image', attrs: { src: PIC, width: 120, wrap: 'wl' } },
+        { type: 'text', text: ' utána' }
+      ]
+    }]
+  });
+  let imgPos = -1;
+  ed.state.doc.descendants((n, pos) => { if (n.type.name === 'image') imgPos = pos; });
+  assert.ok(imgPos >= 0);
+  const imgDom = ed.view.nodeDOM(imgPos);
+  imgDom._kv.setWrap('ctr');
+  const json = ed.getJSON();
+  assert.equal(json.content.length, 3, 'splits cleanly into 3 paragraphs with no blank rows');
+  assert.equal(json.content[0].content[0].text, 'Előtte ');
+  assert.equal(json.content[1].attrs.textAlign, 'center');
+  assert.equal(json.content[1].content.length, 1);
+  assert.equal(json.content[1].content[0].type, 'image');
+  assert.equal(json.content[1].content[0].attrs.wrap, 'ctr');
+  assert.equal(json.content[2].content[0].text, ' utána');
+  ed.commands.setTextAlign('right');
+  ed.commands.setParaAttrs({ spaceBefore: 12, spaceAfter: 18 });
+  const after = ed.getJSON();
+  assert.equal(after.content[1].attrs.textAlign, 'right');
+  assert.equal(after.content[1].attrs.spaceBefore, 12);
+  assert.equal(after.content[1].attrs.spaceAfter, 18);
+  assert.equal(after.content[0].attrs.textAlign, null);
 });

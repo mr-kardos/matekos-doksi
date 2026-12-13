@@ -69,7 +69,7 @@ function makeWriter(opts) {
     // the same Hungarian notation as on the page (template settings): tg / ctg, decimal comma without a space
     if (opts.hunTrig) t = t.replace(/(\\+)(arctan|arccot|tan|cot)(?![a-zA-Z])/g, (m, bs, fn) => bs.length % 2 === 1 ? bs + HUN_TRIG[fn] : m);
     if (opts.decComma) t = t.replace(/(\d),(?=\d)/g, '$1{,}');
-    t = uniMath(t).replace(/\^\{\s*(?:\{\})?\^\{\\circ\}\s*\}/g, '^{\\circ}');
+    t = uniMath(t).replace(/\\degree(?![a-zA-Z])/g, '{}^{\\circ}').replace(/\^\{\s*(?:\{\})?\^\{\\circ\}\s*\}/g, '^{\\circ}');
     const bold = (marks || []).some(m => m.type === 'bold');
     if (bold) t = '\\boldsymbol{' + boldCells(t) + '}';
     // every formula of the app is written in the display size inside the line (as on the page)

@@ -425,3 +425,63 @@ test('marks.js renders hanging indent label-only on 1 line, line-2 dashed on mul
   assert.equal(hangInd.left, 140);
   assert.equal(hangInd.width, 38);
 });
+
+test('marks.js applies selected fill (.sel), orange diff (.diff) for non-0.8cm indents, and ignores pinned image anchors', () => {
+  const stack = document.getElementById('stack');
+  const layer = document.getElementById('layer');
+  const edDom = document.createElement('div');
+  const CM = 96 / 2.54;
+  const p1 = document.createElement('p');
+  p1.style.marginLeft = (0.8 * CM).toFixed(2) + 'px';   // 0.8 cm -> green (no .diff)
+  p1.style.lineHeight = '20px';
+  const pinnedImg = document.createElement('span');
+  pinnedImg.className = 'imgw pinned';
+  p1.appendChild(pinnedImg);
+  const t1 = document.createTextNode('Első bekezdés');
+  p1.appendChild(t1);
+
+  const p2 = document.createElement('p');
+  p2.style.marginLeft = (1.2 * CM).toFixed(2) + 'px';   // 1.2 cm != 0.8 cm -> orange (.diff)
+  p2.style.lineHeight = '20px';
+  p2.setAttribute('data-lh', '1.5');                    // differs from template 1.25 -> .mk-dev
+  p2.textContent = 'Második bekezdés';
+
+  edDom.append(p1, p2);
+  document.body.appendChild(edDom);
+  stack.getBoundingClientRect = () => rect(0, 0, 800, 1100);
+  edDom.getBoundingClientRect = () => rect(100, 50, 600, 900);
+  p1.getBoundingClientRect = () => rect(130, 50, 570, 20);
+  p2.getBoundingClientRect = () => rect(145, 200, 555, 20);
+  const origSelect = Range.prototype.selectNode;
+  const origRects = Range.prototype.getClientRects;
+  let lastNode = null;
+  Range.prototype.selectNode = function (n) { lastNode = n; };
+  Range.prototype.getClientRects = () => {
+    if (lastNode === pinnedImg) return [rect(300, 400, 100, 100)]; // pinned far below p1!
+    if (lastNode === t1) return [rect(130, 50, 200, 20)];
+    return [rect(145, 200, 200, 20)];
+  };
+
+  drawMarks(
+    layer, edDom, stack, 1,
+    { p: { size: 12, line: 1.25, letter: 0, spaceBefore: 0, spaceAfter: 0, indentLeft: 0, indentRight: 0, firstLine: 0 } },
+    f => f, false, { text: true, para: true, math: false },
+    new Set([p2])
+  );
+  Range.prototype.selectNode = origSelect;
+  Range.prototype.getClientRects = origRects;
+  edDom.remove();
+
+  const inds = [...layer.querySelectorAll('.mk-ind')];
+  assert.equal(inds.length, 2);
+  // p1: pinned image at y=400 must NOT pull p1's indent label away from y=60
+  assert.equal(parseFloat(inds[0].style.top), 60, 'pinned image anchor does not shift indent label to wrong paragraph');
+  assert.ok(!inds[0].classList.contains('diff'), '0.8 cm left indent is not marked orange (.diff)');
+  assert.ok(!inds[0].classList.contains('sel'), 'unselected paragraph label does not have .sel');
+  // p2: 1.2 cm left indent is marked .diff (orange) and .sel (filled)
+  assert.equal(parseFloat(inds[1].style.top), 210);
+  assert.ok(inds[1].classList.contains('diff'), 'non-0.8 cm left indent is marked orange (.diff)');
+  assert.ok(inds[1].classList.contains('sel'), 'selected paragraph label has .sel');
+  const devs = layer.querySelector('.mk-devs');
+  assert.ok(devs && devs.classList.contains('sel'), 'selected paragraph deviation badge has .sel');
+});

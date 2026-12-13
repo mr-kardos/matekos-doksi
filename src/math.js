@@ -22,7 +22,8 @@ function mjConfig(key, local, onReady) {
         tg: '\\operatorname{tg}', ctg: '\\operatorname{ctg}',
         arctg: '\\operatorname{arc\\,tg}', arcctg: '\\operatorname{arc\\,ctg}',
         sh: '\\operatorname{sh}', ch: '\\operatorname{ch}', th: '\\operatorname{th}', cth: '\\operatorname{cth}',
-        R: '\\mathbb{R}', N: '\\mathbb{N}', Z: '\\mathbb{Z}', Q: '\\mathbb{Q}'
+        R: '\\mathbb{R}', N: '\\mathbb{N}', Z: '\\mathbb{Z}', Q: '\\mathbb{Q}',
+        degree: '\\mathord{\u00b0}'
       }
     },
     startup: { typeset: false, ready: onReady }
@@ -35,6 +36,7 @@ export function startMathJax(key = 'bonum') {
     window.MathJax.startup.promise.then(async () => {
       try { document.head.appendChild(window.MathJax.svgStylesheet()); } catch (e) { /* optional */ }
       if (key === 'bonum') { try { await stixGreek(); } catch (e) { console.warn('greek', e); } }
+      try { fixFontGlyphs(window.MathJax.startup.output.font); } catch (e) { console.warn('glyphs', e); }
       ready = true; readyResolve();
     }).catch(e => {
       console.warn('mathjax startup', e);
@@ -87,6 +89,84 @@ function uprightGreekIn(chars) {
   for (let cp = 0x1D6E2; cp <= 0x1D755; cp++) { const u = uprightGreek(cp); if (u && chars[u] && chars[u][3] && chars[u][3].p) chars[cp] = chars[u]; }
 }
 
+/** Shift a MathJax SVG glyph vertically by `dy` (in em, positive = up). */
+export function shiftGlyphY(d, dy) {
+  if (!d || !d[3] || !d[3].p || Math.abs(dy) < 0.001) return d;
+  const [h, dp, w, o] = d, dyU = Math.round(dy * 1000);
+  if (!dyU) return d;
+  let idx = 0;
+  const p = o.p.replace(/[MLC]|-?\d*\.?\d+/g, (tok, off, str) => {
+    if (tok === 'M' || tok === 'L' || tok === 'C') return tok;
+    const isY = idx++ % 2 === 1;
+    if (!isY) return tok;
+    const v = Math.round(+tok) + dyU;
+    return (v >= 0 && off > 0 && /\d/.test(str[off - 1]) ? ' ' : '') + String(v);
+  });
+  return [+(h + dy).toFixed(3), +(dp - dy).toFixed(3), w, { ...o, p }];
+}
+
+/** Synthesize a bolder degree-ring glyph from its normal outline (for math fonts whose bold 0xB0 is identical to normal). */
+export function thickenRingGlyph(d) {
+  if (!d || !d[3] || !d[3].p) return d;
+  const [h, dp, w, o] = d;
+  const parts = o.p.split('M');
+  if (parts.length < 2) return d;
+  const allPts = [];
+  for (const part of parts) {
+    const nums = (part.match(/-?\d*\.?\d+/g) || []).map(Number);
+    for (let i = 0; i + 1 < nums.length; i += 2) allPts.push([nums[i], nums[i + 1]]);
+  }
+  if (!allPts.length) return d;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of allPts) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const radii = parts.map(part => {
+    const nums = (part.match(/-?\d*\.?\d+/g) || []).map(Number);
+    let sum = 0, cnt = 0;
+    for (let i = 0; i + 1 < nums.length; i += 2) { sum += Math.hypot(nums[i] - cx, nums[i + 1] - cy); cnt++; }
+    return cnt ? sum / cnt : 0;
+  });
+  const maxR = Math.max(...radii);
+  const newParts = parts.map((part, pi) => {
+    const k = radii[pi] >= maxR * 0.85 ? 1.08 : 0.85;
+    let idx = 0;
+    return part.replace(/[LC]|-?\d*\.?\d+/g, (tok, off, str) => {
+      if (tok === 'L' || tok === 'C') return tok;
+      const isY = idx++ % 2 === 1;
+      const c = isY ? cy : cx;
+      const v = Math.round(c + (+tok - c) * k + (isY ? 0 : 10));
+      return (v >= 0 && off > 0 && /\d/.test(str[off - 1]) ? ' ' : '') + String(v);
+    });
+  });
+  return [+(h + 0.012).toFixed(3), +(dp + 0.012).toFixed(3), +(w + 0.02).toFixed(3), { ...o, p: newParts.join('M') }];
+}
+
+const BRACKET_CPS = [0x28, 0x29, 0x5B, 0x5D, 0x7B, 0x7D, 0x7C, 0x2016, 0x2308, 0x2309, 0x230A, 0x230B, 0x27E8, 0x27E9];
+/** Vertically align base brackets/parentheses to the text line (normal & bold) and ensure bold 0xB0 is genuinely bold. */
+export function fixFontGlyphs(font) {
+  if (!font || !font.variant || font._doksiFixed) return;
+  font._doksiFixed = true;
+  const norm = font.variant.normal && font.variant.normal.chars;
+  const bld = font.variant.bold && font.variant.bold.chars;
+  if (norm && bld && norm[0xB0] && norm[0xB0][3] && norm[0xB0][3].p) {
+    if (!bld[0xB0] || !bld[0xB0][3] || !bld[0xB0][3].p || bld[0xB0][3].p === norm[0xB0][3].p) {
+      bld[0xB0] = thickenRingGlyph(norm[0xB0]);
+    }
+  }
+  const capH = (norm && norm[0x48] && norm[0x48][0]) || 0.68;
+  const targetMid = capH * 0.48;
+  for (const chars of [norm, bld]) {
+    if (!chars) continue;
+    for (const cp of BRACKET_CPS) {
+      const d = chars[cp];
+      if (!d || !d[3] || !d[3].p) continue;
+      const curMid = (d[0] - d[1]) / 2;
+      const dy = targetMid - curMid;
+      if (Math.abs(dy) > 0.005) chars[cp] = shiftGlyphY(d, dy);
+    }
+  }
+}
+
 /** The glyphs of a math font (normal and bold), for drawing the same symbols in the text. `force`: TeX that uses
  *  every wanted character, so the font's parts holding them are loaded. */
 export async function mathGlyphs(key, force) {
@@ -107,7 +187,7 @@ async function supShapes(key, font) {
     return { x: t ? +t[1] : 0, y: t ? +t[2] : 0, s: s ? +s[1] : 1 };
   };
   const zero = font.variant.normal.chars[0x30], baseW = zero ? zero[2] * 1000 : 500;
-  for (const [cp, tex] of [[0x2032, "0'0"], [0x2033, "0''0"], [0x2034, "0'''0"], [0xB0, '0^{\\circ}0']]) {
+  for (const [cp, tex] of [[0x2032, "0'0"], [0x2033, "0''0"], [0x2034, "0'''0"]]) {
     try {
       const r = await renderSVG(tex, false, false, false, key); if (!r || !r.html) continue;
       const d = document.createElement('div'); d.innerHTML = r.html;
@@ -137,6 +217,7 @@ function docFor(key) {
     const input = new MJ._.input.tex_ts.TeX({...MJ.config.tex});
     const doc = MJ._.mathjax.mathjax.document(document, {InputJax: input, OutputJax: out});
     try { uprightGreekIn(out.font.variant.normal.chars); } catch (e) { /* its own italic Greek stays */ }
+    try { fixFontGlyphs(out.font); } catch (e) { /* keep font defaults */ }
     return {doc, out, queue: Promise.resolve()};
   });
   extra.set(key, p);
@@ -203,6 +284,10 @@ function wrapCell(c) {
   return pre + (rest.trim() ? `\\boldsymbol{${rest}}` : rest) + suf;
 }
 function wrapCells(cells) { return cells.map(wrapCell).join('&'); }
+/** Make \text / \textrm / \mbox / \hbox bold inside bold formulas (\boldsymbol does not bold text-mode boxes). */
+export function boldText(src) {
+  return String(src || '').replace(/(\\+)(text|textrm|mbox|hbox)(?![a-zA-Z])/g, (m, bs) => bs.length % 2 === 1 ? bs + 'textbf' : m);
+}
 const HUN_TRIG = { arctan: 'arctg', arccot: 'arcctg', tan: 'tg', cot: 'ctg' };
 export function hun(tex, display, bold) {
   let s = tex;
@@ -214,7 +299,7 @@ export function hun(tex, display, bold) {
   // integrals with their limits above and below the sign (amsmath's "intlimits")
   s = s.replace(/(\\+)(int|iint|iiint|oint)(?![a-zA-Z])(?!\s*\\(?:no)?limits)/g, (m, bs, op) => bs.length % 2 === 1 ? bs + op + '\\limits' : m);
   // inline formulas in display size (full fractions, limits above/below) – but they stay in the line
-  if (bold) s = '\\boldsymbol{' + boldCells(s) + '}';
+  if (bold) s = '\\boldsymbol{' + boldCells(boldText(s)) + '}';
   if (!display && opts.displayInline) s = '\\displaystyle ' + s;
   return s;
 }
@@ -393,18 +478,36 @@ function showBroken(el, tex, why) {
 /** Fill an element with the rendered formula (keeps the old picture until the new one is ready). */
 /** TeX copied from other programs may carry invisible characters or look-alike backslashes. */
 export const cleanTeX = t => primesTeX(String(t || '').replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\u00A0\u2009\u202F]/g, ' ').replace(/[\uFF3C\u29F5]/g, '\\'));
-/** The formula editor (MathLive) writes primes and degrees its own way: \degree, \doubleprime, \tripleprime (unknown to
- *  MathJax), \prime on the line (a large prime at the baseline) and x^{\prime}^{\prime} (a double exponent error).
- *  All of them become what TeX writes: x', x'', x''', {}^{\circ} \u2013 the same look and spacing as typed TeX. */
+/** Normalize primes and degrees in TeX: MathLive's \doubleprime / \tripleprime / \prime become plain TeX primes,
+ *  and all upper-index \circ commands ({}^{\circ}, ^{\circ}, ^\circ), ^\degree, and Unicode degree glyphs (° ˚ º)
+ *  become \degree (which renders with the font's 0xB0 degree glyph, and bold in bold formulas). */
 export function primesTeX(t) {
-  return String(t || '')
-    .replace(/\^\s*(?:\{\s*\\degree(?![a-zA-Z])\s*\}|\\degree(?![a-zA-Z]))/g, '^{\\circ}')
-    .replace(/\\degree(?![a-zA-Z])/g, '{}^{\\circ}')
+  let s = String(t || '')
+    .replace(/(?:\{\s*\}\s*)?\^\s*(?:\{\s*(?:\\circ(?![a-zA-Z])|\\degree(?![a-zA-Z])|[°∘˚º◦])\s*\}|\\circ(?![a-zA-Z])|\\degree(?![a-zA-Z])|[°∘˚º◦])/g, '\\degree')
     .replace(/‴/g, "'''").replace(/″/g, "''").replace(/′/g, "'")                 // prime signs typed as characters
     .replace(/\\(triple|double)prime(?![a-zA-Z])/g, (m, k) => k === 'triple' ? "'''" : "''")
     // a superscript holding only primes is the primes themselves: x^{''} -> x'' (not primes raised twice, tiny)
     .replace(/(?:\^\s*(?:\{\s*(?:(?:'|\\prime(?![a-zA-Z]))\s*)+\}|\\prime(?![a-zA-Z])))+/g, m => "'".repeat((m.match(/'|\\prime/g) || []).length))
     .replace(/([^{^\s\\]|\})\s*\\prime(?![a-zA-Z])/g, "$1'");
+  // Replace standalone Unicode degree glyphs (° ˚ º) with \degree outside text-mode commands, and normalize ˚/º -> ° inside text-mode commands
+  if (/[°˚º]/.test(s)) {
+    let out = '', i = 0;
+    while (i < s.length) {
+      if (s[i] === '\\') {
+        const m = /^\\(text|textrm|textit|textbf|mbox|hbox)(?![a-zA-Z])\s*\{/.exec(s.slice(i));
+        if (m) {
+          let j = i + m[0].length, d = 1;
+          while (j < s.length && d > 0) { if (s[j] === '\\') { j += 2; continue; } if (s[j] === '{') d++; else if (s[j] === '}') d--; j++; }
+          out += s.slice(i, j).replace(/[˚º]/g, '°');
+          i = j; continue;
+        }
+      }
+      if (s[i] === '°' || s[i] === '˚' || s[i] === 'º') { out += '\\degree'; i++; continue; }
+      out += s[i++];
+    }
+    s = out;
+  }
+  return s;
 }
 const OPT_ARG_CMD = /^\\(sqrt|xrightarrow|xleftarrow|xleftrightarrow|xRightarrow|xLeftarrow|xLeftrightarrow|stackrel|raisebox|makebox|framebox|parbox)$/;
 const INTERVAL_OP = /^([=<>+,;:]|\\(?:cup|cap|setminus|in|notin|subset|subseteq|supset|supseteq|land|lor|Rightarrow|Leftarrow|Leftrightarrow|iff|implies|to|rightarrow|leftarrow|leftrightarrow|ne|le|ge|leq|geq|approx|equiv|mid|quad|qquad|,|;|!|\s|text(?:rm|it|bf)?\b.*|mbox\b.*|hbox\b.*))$/;

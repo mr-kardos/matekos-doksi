@@ -9,9 +9,11 @@ let cellFilter = null;                  // td -> is it in the column the cursor 
 export function setCellFilter(fn) { cellFilter = fn; }
 /** opts: what to show – text (spaces, tabs, breaks, ¶, runs in another font / size), para (indents, spacing, line
  *  spacing, hidden cell borders), math (every formula on a coloured background, so text that should be a formula stands out). */
-export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLabel = f => f, blank = false, opts = { text: true, para: true, math: false }) {
+export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLabel = f => f, blank = false, opts = { text: true, para: true, math: false }, selectedBlocks = null) {
   const sr = stackEl.getBoundingClientRect();
   const X = v => (v - sr.left) / scale, Y = v => (v - sr.top) / scale;
+  const isSel = b => !!(b && selectedBlocks && selectedBlocks.has(b));
+  const isNot08 = px => Math.abs(px / CM - 0.8) > 0.02;
   const out = [];
   const put = (cls, x, y, txt, extra = '') => out.push(`<span class="mk-${cls}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;${extra}">${txt}</span>`);
   const range = document.createRange();
@@ -37,7 +39,9 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
   if (opts.text) for (const t of editorDom.querySelectorAll('span.tab')) {
     const r = t.getBoundingClientRect(), h = parseFloat(getComputedStyle(t.parentElement).fontSize) || 16;
     const end = t.dataset.stop ? String(+t.dataset.stop).replace('.', ',') : cm((r.right - col.left) / scale);
-    put('tab', X(r.left), Y(r.bottom) - h * 0.45, `<s>tab</s><b>${end}</b>`, `width:${Math.max(18, r.width / scale)}px`);
+    const blk = t.closest('p,h1,h2,h3');
+    const cls = 'tab' + (isSel(blk) ? ' sel' : '') + (blk && blk.hasAttribute('data-tabs') ? ' diff' : '');
+    put(cls, X(r.left), Y(r.bottom) - h * 0.45, `<s>tab</s><b>${end}</b>`, `width:${Math.max(18, r.width / scale)}px`);
   }
   // table cells with hidden borders: dashed lines
   if (opts.para) for (const c of editorDom.querySelectorAll('td,th')) {
@@ -62,10 +66,10 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
   if (opts.text || opts.para) for (const b of editorDom.querySelectorAll('p,h1,h2,h3')) {
     if (b.closest('.hf')) continue;
     if (b.classList.contains('lm-collapsed') || b.closest('li[data-ghost]') === b.parentElement && b === b.parentElement.firstElementChild && b.parentElement.hasAttribute('data-ghost') || b.getBoundingClientRect().height < 1) continue;   // hidden holder lines
-    // Collect content rects excluding list markers and pagination/pin spacers so empty list items don't place ¶ on .lm
+    // Collect content rects excluding list markers, pagination/pin spacers, and pinned/floated images so anchors never hijack ¶ or indent labels
     const rects = [];
     for (let ch = b.firstChild; ch; ch = ch.nextSibling) {
-      if (ch.nodeType === 1 && ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap')) continue;
+      if (ch.nodeType === 1 && ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap,.imgw.pinned,.imgw.wl,.imgw.wr')) continue;
       range.selectNode(ch);
       for (const q of range.getClientRects()) if (q.width > 0 || q.height > 0) rects.push(q);
     }
@@ -73,7 +77,7 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
     let hasContent = false;
     for (let ch = b.firstChild; ch; ch = ch.nextSibling) {
       if (ch.nodeType === 3 && ch.data.length) { hasContent = true; break; }
-      if (ch.nodeType === 1 && !ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap,br.ProseMirror-trailingBreak')) { hasContent = true; break; }
+      if (ch.nodeType === 1 && !ch.matches('.lm,.pg-sp,.pg-spb,.pin-sp,.icap,.imgw.pinned,.imgw.wl,.imgw.wr,br.ProseMirror-trailingBreak')) { hasContent = true; break; }
     }
     let x, y;
     if (last && hasContent) { x = X(last.right) + 1; y = Y(last.top + last.height / 2); }
@@ -82,6 +86,8 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
     // in a table: indents and spacing only in the column being worked in (otherwise they would cover the table)
     const cellEl = b.closest('td,th');
     if (cellEl && !(cellFilter && cellFilter(cellEl))) continue;
+    const bSel = isSel(b);
+    const st = styles ? styles[b.tagName === 'P' ? 'p' : b.tagName.toLowerCase()] : null;
     if (opts.para) {
       // indentation: from the margin to where the text starts, at the height of the text; labels in the margins
       const ml = parseFloat(cs.marginLeft) || 0, mr = parseFloat(cs.marginRight) || 0, ti = parseFloat(cs.textIndent) || 0, hang = parseFloat(b.getAttribute('data-hang')) || 0;
@@ -96,16 +102,16 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
       const listHangRow = hang > 0 || !!(lr && lr.width > 1);
       const mlY = listHangRow && second ? mid2 : mid;
       const segs = [];
-      if (ml > 0.5) segs.push({ cls: 'lft', x: X(br.left) - ml, y: mlY, w: ml, t: `behúzás ${cm(ml)}` });
-      if (mr > 0.5) segs.push({ cls: 'rgt', x: X(br.right), y: mid, w: mr, t: `jobb behúzás ${cm(mr)}` });
-      if (ti > 0.5) segs.push({ cls: 'lft fl', x: X(br.left) + pl, y: mid, w: ti, t: `első sor ${cm(ti)}` });
+      if (ml > 0.5) segs.push({ cls: 'lft', x: X(br.left) - ml, y: mlY, w: ml, t: `behúzás ${cm(ml)}`, diff: isNot08(ml) });
+      if (mr > 0.5) segs.push({ cls: 'rgt', x: X(br.right), y: mid, w: mr, t: `jobb behúzás ${cm(mr)}`, diff: !blank && (!st || Math.abs(mr / CM - (+st.indentRight || 0)) > 0.02) });
+      if (ti > 0.5) segs.push({ cls: 'lft fl', x: X(br.left) + pl, y: mid, w: ti, t: `első sor ${cm(ti)}`, diff: !blank && (!st || Math.abs(ti / CM - Math.max(0, +st.firstLine || 0)) > 0.02) });
       if (paraHang) {
         const hw = Math.abs(ti);
-        if (second) segs.push({ cls: 'lft fl', x: X(br.left), y: mid2, w: hw, t: `függő ${cm(hw)}` });
-        else segs.push({ cls: 'lft fl noline', x: X(br.left), y: mid, w: 0, t: `függő ${cm(hw)}` });
+        if (second) segs.push({ cls: 'lft fl', x: X(br.left), y: mid2, w: hw, t: `függő ${cm(hw)}`, diff: isNot08(hw) });
+        else segs.push({ cls: 'lft fl noline', x: X(br.left), y: mid, w: 0, t: `függő ${cm(hw)}`, diff: isNot08(hw) });
       }
-      if (hang > 0) segs.push({ cls: 'lft fl', x: X(br.left), y: mid2, w: pl, t: `függő ${cm(pl)}` });
-      if (lr && lr.width > 1) segs.push({ cls: 'lft fl', x: X(lr.left), y: mid, w: lr.width / scale, t: `függő ${cm(lr.width / scale)}` });
+      if (hang > 0) segs.push({ cls: 'lft fl', x: X(br.left), y: mid2, w: pl, t: `függő ${cm(pl)}`, diff: isNot08(pl) });
+      if (lr && lr.width > 1) segs.push({ cls: 'lft fl', x: X(lr.left), y: mid, w: lr.width / scale, t: `függő ${cm(lr.width / scale)}`, diff: isNot08(lr.width / scale) });
       // indents in the same row on the same side: their values in one label (at the leftmost / rightmost one), so the
       // labels never cover each other or the next line's labels
       const sideOf = g => g.cls.split(' ')[0];
@@ -113,13 +119,13 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
         const row = segs.filter(o => sideOf(o) === sideOf(g) && Math.abs(o.y - g.y) < 6);
         const lead = sideOf(g) === 'lft' ? row.reduce((m, o) => o.x < m.x ? o : m, row[0]) : row.reduce((m, o) => o.x + o.w > m.x + m.w ? o : m, row[0]);
         const label = g === lead ? `<i>${row.map(o => o.t).join(' · ')}</i>` : '';
-        out.push(`<span class="mk-ind ${g.cls}" style="left:${g.x}px;top:${g.y}px;width:${g.w}px">${label}</span>`);
+        const diffCls = (g === lead ? row.some(o => o.diff) : g.diff) ? ' diff' : '';
+        out.push(`<span class="mk-ind ${g.cls}${bSel ? ' sel' : ''}${diffCls}" style="left:${g.x}px;top:${g.y}px;width:${g.w}px">${label}</span>`);
       });
     }
     // differences from the template's paragraph style
     if (styles) {
       const inCell = !!b.closest('td,th');
-      const st = styles[b.tagName === 'P' ? 'p' : b.tagName.toLowerCase()];
       const notes = [];
       const lh = b.getAttribute('data-lh'), sb = b.getAttribute('data-sb'), sa = b.getAttribute('data-sa');
       if (!blank && !inCell && st && lh != null && Math.abs(+lh - (+st.line || 0)) > 0.001) notes.push('sorköz ' + String(+lh).replace('.', ','));
@@ -127,13 +133,12 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
       const ptOf = v => { const m = /^(-?[\d.]+)(pt|px)?$/.exec(String(v).trim()); if (!m) return 0; return m[2] === 'px' ? +m[1] * 0.75 : +m[1]; };
       const csb = ptOf(cs.getPropertyValue('--sb') || '0'), csa = ptOf(cs.getPropertyValue('--sa') || cs.getPropertyValue('--after') || '0');
       const fmt = v => String(Math.round(v * 10) / 10).replace('.', ',');
-      // as the paragraph style says: white label; different from it: green label
-      // green only when the paragraph has its own value, different from its style; anything else comes from the template
+      // template-matching values stay green; deviations from template are orange; filled when the paragraph is selected
       const same = [];
       const own = (v, k) => v != null && st && Math.abs(+v - (+st[k] || 0)) > 0.01;
       if (Math.abs(csb) > 0.05) (own(sb, 'spaceBefore') ? notes : same).push('előtte ' + fmt(csb) + ' pt');
       if (Math.abs(csa) > 0.05) (own(sa, 'spaceAfter') ? notes : same).push('utána ' + fmt(csa) + ' pt');
-      if (opts.para && (notes.length || same.length)) out.push(`<span class="mk-devs${inCell ? ' incell' : ''}" style="left:${inCell ? X(br.right) - 2 : X(br.right) + 22}px;top:${Y(br.top) + 1}px">${notes.length ? `<span class="mk-dev">${notes.join(' · ')}</span>` : ''}${same.length ? `<span class="mk-same">${same.join(' · ')}</span>` : ''}</span>`);
+      if (opts.para && (notes.length || same.length)) out.push(`<span class="mk-devs${inCell ? ' incell' : ''}${bSel ? ' sel' : ''}" style="left:${inCell ? X(br.right) - 2 : X(br.right) + 22}px;top:${Y(br.top) + 1}px">${notes.length ? `<span class="mk-dev">${notes.join(' · ')}</span>` : ''}${same.length ? `<span class="mk-same">${same.join(' · ')}</span>` : ''}</span>`);
       // text runs with their own font, size or letter spacing
       if (opts.text && st && !inCell) for (const sp of b.querySelectorAll('span[style]')) {
         if (sp.closest(SKIP)) continue;
@@ -144,7 +149,7 @@ export function drawMarks(layer, editorDom, stackEl, scale, styles = null, famLa
         if (!n2.length) continue;
         const rs = Array.from(sp.getClientRects()).filter(q => q.width > 0);
         const label = esc(n2.join(' · '));
-        rs.forEach((q, k) => out.push(`<span class="mk-run" style="left:${X(q.left)}px;top:${Y(q.top)}px;width:${q.width / scale}px;height:${q.height / scale}px">${k === 0 ? `<i>${label}</i>` : ''}</span>`));
+        rs.forEach((q, k) => out.push(`<span class="mk-run${bSel ? ' sel' : ''}" style="left:${X(q.left)}px;top:${Y(q.top)}px;width:${q.width / scale}px;height:${q.height / scale}px">${k === 0 ? `<i>${label}</i>` : ''}</span>`));
       }
     }
   }

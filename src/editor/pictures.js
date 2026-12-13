@@ -526,7 +526,40 @@ export const KvImage = Node.create({
               setAttrs({ wrap: w, dx: 0, dy: 0, pin: true, rel: false, pg: bx.page, px: Math.round(px * 10) / 10, py: Math.round(py * 10) / 10 }); reselect(); return;
             }
           }
-          setAttrs({ wrap: w, dx: 0, dy: 0, pin: false }); reselect();
+          if (w === 'ctr') {
+            const pos = getPos(), v = view();
+            if (typeof pos === 'number') {
+              const st = v.state, $p = st.doc.resolve(pos), parent = $p.parent;
+              const imgNode = cur.type.create({ ...cur.attrs, wrap: 'ctr', dx: 0, dy: 0, pin: false, rel: false });
+              if (parent.isTextblock) {
+                const pStart = $p.start(), pPos = $p.before();
+                const before = parent.content.cut(0, pos - pStart);
+                const after = parent.content.cut(pos - pStart + cur.nodeSize);
+                if (before.size > 0 || after.size > 0) {
+                  const blocks = [];
+                  if (before.size > 0) blocks.push(parent.type.create(parent.attrs, before));
+                  const imgPara = st.schema.nodes.paragraph.create({ textAlign: 'center' }, imgNode);
+                  blocks.push(imgPara);
+                  if (after.size > 0) blocks.push(parent.type.create(parent.attrs, after));
+                  const tr = st.tr.replaceWith(pPos, pPos + parent.nodeSize, blocks);
+                  const newImgPos = pPos + (before.size > 0 ? blocks[0].nodeSize : 0) + 1;
+                  tr.setSelection(NodeSelection.create(tr.doc, newImgPos));
+                  v.dispatch(tr);
+                  if (!v.hasFocus()) v.dom.focus({ preventScroll: true });
+                  return;
+                }
+                const tr = st.tr.setNodeMarkup(pos, undefined, imgNode.attrs);
+                if (parent.type.name === 'paragraph' && !parent.attrs.textAlign) {
+                  tr.setNodeMarkup(pPos, undefined, { ...parent.attrs, textAlign: 'center' });
+                }
+                tr.setSelection(NodeSelection.create(tr.doc, pos));
+                v.dispatch(tr);
+                if (!v.hasFocus()) v.dom.focus({ preventScroll: true });
+                return;
+              }
+            }
+          }
+          setAttrs({ wrap: w, dx: 0, dy: 0, pin: false, rel: false }); reselect();
         },
         remove: () => { const pos = getPos(); if (typeof pos === 'number') view().dispatch(view().state.tr.delete(pos, pos + cur.nodeSize)); }
       };

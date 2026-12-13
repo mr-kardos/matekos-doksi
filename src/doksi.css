@@ -401,13 +401,24 @@ span.tab[data-leader="line"]{ height:0; vertical-align:.2em; border-bottom:.8px 
 #marksLayer .mk-sp,#marksLayer .mk-nb{ font-size:20px; }
 #marksLayer .mk-par,#marksLayer .mk-br{ font-size:17px; }
 #marksLayer .mk-tab{ font-size:16px; border-bottom:1.5px solid #00b140; line-height:0; height:0; }
-#marksLayer .mk-tab b{ position:absolute; left:50%; top:-15px; transform:translateX(-50%); font:700 10px/1 var(--ui); background:#fff; padding:1px 3px; border-radius:3px; border:1px solid #00b140; }
+#marksLayer .mk-tab b{ position:absolute; left:50%; top:-15px; transform:translateX(-50%); font:700 10px/1 var(--ui); background:#fff; color:#00b140; padding:1px 3px; border-radius:3px; border:1px solid #00b140; text-shadow:none; }
+#marksLayer .mk-tab.sel b{ background:#00b140; color:#fff; }
+#marksLayer .mk-tab.diff{ border-bottom-color:#ea580c; color:#ea580c; }
+#marksLayer .mk-tab.diff b{ border-color:#ea580c; color:#ea580c; }
+#marksLayer .mk-tab.diff.sel b{ background:#ea580c; color:#fff; }
 #marksLayer .mk-ind{ border-top:1.8px dashed #00b140; }
 #marksLayer .mk-ind::after{ border-right:2px solid #00b140; }
-#marksLayer .mk-ind i{ font:700 10px/1 var(--ui); top:-14px; background:#fff; padding:1px 3px; border:1px solid #00b140; border-radius:3px; }
-#marksLayer .mk-dev{ font:700 10px/1 var(--ui); background:#00b140; color:#fff; padding:2px 5px; border-radius:3px; text-shadow:none; }
-#marksLayer .mk-run{ outline:1.5px dashed #00b140; outline-offset:1px; background:rgba(0,177,64,.08); }
-#marksLayer .mk-run i{ position:absolute; left:0; top:-15px; font:700 10px/1 var(--ui); font-style:normal; background:#00b140; color:#fff; padding:2px 4px; border-radius:3px; text-shadow:none; white-space:nowrap; }
+#marksLayer .mk-ind i{ font:700 10px/1 var(--ui); top:-14px; background:#fff; color:#00b140; padding:1px 3px; border:1px solid #00b140; border-radius:3px; text-shadow:none; }
+#marksLayer .mk-ind.sel i{ background:#00b140; color:#fff; }
+#marksLayer .mk-ind.diff{ border-top-color:#ea580c; }
+#marksLayer .mk-ind.diff::after{ border-right-color:#ea580c; }
+#marksLayer .mk-ind.diff i{ border-color:#ea580c; color:#ea580c; }
+#marksLayer .mk-ind.diff.sel i{ background:#ea580c; color:#fff; }
+#marksLayer .mk-dev{ font:700 10px/1 var(--ui); background:#fff; color:#ea580c; border:1px solid #ea580c; padding:1px 4px; border-radius:3px; text-shadow:none; }
+#marksLayer .mk-devs.sel .mk-dev{ background:#ea580c; color:#fff; }
+#marksLayer .mk-run{ outline:1.5px dashed #ea580c; outline-offset:1px; background:rgba(234,88,12,.08); }
+#marksLayer .mk-run i{ position:absolute; left:0; top:-15px; font:700 10px/1 var(--ui); font-style:normal; background:#fff; color:#ea580c; border:1px solid #ea580c; padding:1px 4px; border-radius:3px; text-shadow:none; white-space:nowrap; }
+#marksLayer .mk-run.sel i{ background:#ea580c; color:#fff; }
 
 #popAnyColor.nonone .sw.none{ display:none; }
 .dot.fill.none{ background:linear-gradient(135deg, #fff 45%, #da291c 45%, #da291c 55%, #fff 55%); }
@@ -602,6 +613,7 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 #marksLayer .mk-devs{ display:flex; gap:4px; white-space:nowrap; text-shadow:none; }
 #marksLayer .mk-devs .mk-dev{ position:static; }
 #marksLayer .mk-same{ position:static; font:700 10px/1 var(--ui); background:#fff; color:#00b140; border:1px solid #00b140; padding:1px 4px; border-radius:3px; }
+#marksLayer .mk-devs.sel .mk-same{ background:#00b140; color:#fff; }
 /* the picture's toolbar stays above the eye-mode marks */
 #imgFrame{ z-index:12; }
 
@@ -718,7 +730,8 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 .imgw .icap[hidden]{ display:none; }
 .imgw .icap.top{ bottom:100%; padding-bottom:3px; }
 .imgw .icap.bot{ top:100%; padding-top:3px; }
-.imgw.ctr{ margin-top:calc(var(--img-gap, 4mm) + var(--capT, 0px)); margin-bottom:calc(var(--img-gap, 4mm) + var(--capB, 0px)); }
+.imgw.ctr{ margin-top:var(--capT, 0px); margin-bottom:var(--capB, 0px); }
+.ProseMirror p:has(> .imgw.ctr){ text-indent:0; }
 .imgw.inl{ margin-top:var(--capT, 0px); margin-bottom:var(--capB, 0px); }
 .capstyle-h{ font-size:12.5px; font-weight:600; color:var(--ink-2); margin-bottom:4px; }
 .capstyle .capcol{ margin:0 0 0 6px; }

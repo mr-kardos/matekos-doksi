@@ -33,7 +33,7 @@ const FREQUENT = [
   ['x²', '#@^{2}', 'Négyzet'], ['xⁿ', '#@^{#?}', 'Hatvány'], ['xₙ', '#@_{#?}', 'Alsó index'],
   ['( )', '\\left(#0\\right)', 'Kerek zárójel'], ['[ ]', '\\left[#0\\right]', 'Szögletes zárójel'], ['{ }', '\\left\\{#0\\right\\}', 'Kapcsos zárójel'], ['|x|', '\\left|#0\\right|', 'Abszolútérték'],
   ['·', '\\cdot', 'Szorzás'], ['±', '\\pm', 'Plusz-mínusz'], ['≤', '\\le', 'Kisebb vagy egyenlő'], ['≥', '\\ge', 'Nagyobb vagy egyenlő'], ['≠', '\\ne', 'Nem egyenlő'], ['≈', '\\approx', 'Közelítőleg'],
-  ['π', '\\pi', 'pí'], ['∞', '\\infty', 'Végtelen'], ['°', '^{\\circ}', 'Fok'],
+  ['π', '\\pi', 'pí'], ['∞', '\\infty', 'Végtelen'], ['°', '\\degree', 'Fok'],
   ['tg', '\\tg', 'Tangens'], ['log<sub>a</sub>', '\\log_{#?}#0', 'Logaritmus'], ['ln', '\\ln', 'Természetes logaritmus'],
   ['<span class="big">∫</span><sub>a</sub><sup>b</sup>', '\\int_{#?}^{#?}#?\\,\\mathrm{d}x', 'Határozott integrál'], ['∑', '\\sum_{#?}^{#?}', 'Összeg'],
   ['lim', '\\lim_{#?\\to#?}', 'Határérték'], ['a⃗', '\\vec{#0}', 'Vektor'], ['f′', "#@'", 'Derivált (vessző)']
@@ -81,7 +81,7 @@ const CATS = [
   ]],
   ['Geometria', [
     ['a⃗', '\\vec{#0}', 'Vektor'], ['AB⃗', '\\overrightarrow{#0}', 'Vektor (két pont)'], ['AB̅', '\\overline{#0}', 'Szakasz'], ['x̲', '\\underline{#0}', 'Aláhúzás'], ['â', '\\hat{#0}'], ['|AB|', '\\left|#0\\right|', 'Hossz'],
-    ['∠', '\\angle', 'Szög'], ['∢', '\\measuredangle', 'Irányított szög'], ['°', '^{\\circ}', 'Fok'], ['′', "'", 'Vessző (perc, derivált)'], ['″', "''", 'Két vessző'],
+    ['∠', '\\angle', 'Szög'], ['∢', '\\measuredangle', 'Irányított szög'], ['°', '\\degree', 'Fok'], ['′', "'", 'Vessző (perc, derivált)'], ['″', "''", 'Két vessző'],
     ['⊥', '\\perp', 'Merőleges'], ['∥', '\\parallel', 'Párhuzamos'], ['△', '\\triangle', 'Háromszög'], ['≅', '\\cong', 'Egybevágó'], ['∼', '\\sim', 'Hasonló'], ['AB⌒', '\\overset{\\frown}{#0}', 'Ív'],
     ['(x;y)', '\\left(#?;#?\\right)', 'Pont / koordináták'], ['<span class="col">x<br>y</span>', '\\begin{pmatrix}#?\\\\#?\\end{pmatrix}', 'Oszlopvektor'], ['d(P;e)', 'd\\left(#?;#?\\right)', 'Távolság'], ['×', '\\times', 'Vektoriális szorzat'], ['·', '\\cdot', 'Skaláris szorzat']
   ]],
@@ -121,7 +121,7 @@ let favMode = false;
 const ALL_ITEMS = () => [...CATS.flatMap(c => c[1]), ...FREQUENT];
 function favList() { try { const v = JSON.parse(localStorage.getItem(FAV_KEY)); if (Array.isArray(v)) return v; } catch (e) { /* none yet */ } return []; }
 function saveFav(list) { try { localStorage.setItem(FAV_KEY, JSON.stringify(list)); } catch (e) { /* storage full / off */ } }
-const favItems = () => favList().map(t => ALL_ITEMS().find(it => it[1] === t)).filter(Boolean);
+const favItems = () => favList().map(t => { const k = t === '^{\\circ}' ? '\\degree' : t; return ALL_ITEMS().find(it => it[1] === k); }).filter(Boolean);
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function btn(item, i, group) {

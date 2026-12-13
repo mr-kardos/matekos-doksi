@@ -144,7 +144,7 @@ mark{ color:inherit; padding:0; }
 .imgw{ position:relative; display:inline-block; line-height:0; vertical-align:bottom; }
 .imgw.wl{ float:left; margin:.2em var(--img-gap,4mm) var(--img-gap,4mm) 0; }
 .imgw.wr{ float:right; margin:.2em 0 var(--img-gap,4mm) var(--img-gap,4mm); }
-.imgw.ctr{ display:block; margin:var(--img-gap,4mm) auto; }
+.imgw.ctr{ display:inline-block; vertical-align:bottom; margin:0; }
 .imgw img{ width:100%; height:auto; display:block; }
 #imgFrame .ih{ position:absolute; width:calc(12px*var(--inv)); height:calc(12px*var(--inv)); box-sizing:border-box; background:#fff; border:1.5px solid var(--sel); border-radius:2px; z-index:3; touch-action:none; }
 #imgFrame .ih.nw{ left:calc(-6px*var(--inv)); top:calc(-6px*var(--inv)); cursor:nwse-resize; } #imgFrame .ih.ne{ right:calc(-6px*var(--inv)); top:calc(-6px*var(--inv)); cursor:nesw-resize; }

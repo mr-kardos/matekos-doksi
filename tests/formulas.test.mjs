@@ -104,7 +104,7 @@ test('autoFences keeps Hungarian reversed interval unions and optional [...] TeX
 });
 
 test('primesTeX, boldCells, and hun handle 90^\\degree, \\\\[6pt], \\hline, and \\\\int safely', () => {
-  assert.equal(primesTeX(`90^${B}degree + 45^{${B}degree}`), `90^{${B}circ} + 45^{${B}circ}`);
+  assert.equal(primesTeX(`90^${B}degree + 45^{${B}degree}`), `90${B}degree + 45${B}degree`);
   assert.equal(boldCells(`${B}begin{aligned}[t] x &= 1 ${B}${B}[6pt] y &= 2 ${B}end{aligned}`),
     `${B}begin{aligned}[t]${B}boldsymbol{ x }&${B}boldsymbol{= 1 }${B}${B}[6pt]${B}boldsymbol{ y }&${B}boldsymbol{= 2 }${B}end{aligned}`);
   const arr = boldCells(`${B}begin{array}{c}${B}hline a ${B}${B} ${B}hline b ${B}end{array}`);

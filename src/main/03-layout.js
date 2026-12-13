@@ -295,7 +295,28 @@ let showMarks = load('matekosdoksi.marks') === '1', marksRaf = 0;
 const marksOpts = (() => { try { return { text: true, para: true, math: false, ...JSON.parse(load('matekosdoksi.marksOpts') || '{}') }; } catch (e) { return { text: true, para: true, math: false }; } })();
 function marksSoon() {
   if (marksRaf) return;
-  marksRaf = requestAnimationFrame(() => { marksRaf = 0; const l = $('#marksLayer'); if (!showMarks) { l.innerHTML = ''; return; } drawMarks(l, editor.view.dom, stack, scale, tpl.styles, (css => { const f = familyFromCSS(css); return f ? familyLabel(f).replace(/ \(.*\)$/, '') : css.split(',')[0].replace(/['"]/g, ''); }), tpl.preset === 'ures', marksOpts); });
+  marksRaf = requestAnimationFrame(() => {
+    marksRaf = 0;
+    const l = $('#marksLayer');
+    if (!showMarks) { l.innerHTML = ''; return; }
+    const selBlocks = new Set();
+    try {
+      const st = editor.state, sel = st.selection;
+      if (sel.empty) {
+        const $f = sel.$from;
+        if ($f.depth) { const d = editor.view.nodeDOM($f.before()); if (d && d.nodeType === 1) selBlocks.add(d); }
+      } else {
+        st.doc.nodesBetween(sel.from, sel.to, (n, pos) => {
+          if (n.type.name === 'paragraph' || n.type.name === 'heading') {
+            const d = editor.view.nodeDOM(pos);
+            if (d && d.nodeType === 1) selBlocks.add(d);
+            return false;
+          }
+        });
+      }
+    } catch (e) { /* ignore */ }
+    drawMarks(l, editor.view.dom, stack, scale, tpl.styles, (css => { const f = familyFromCSS(css); return f ? familyLabel(f).replace(/ \(.*\)$/, '') : css.split(',')[0].replace(/['"]/g, ''); }), tpl.preset === 'ures', marksOpts, selBlocks);
+  });
 }
 function applyZoom() {
   const g = geometry(tpl);

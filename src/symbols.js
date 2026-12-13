@@ -5,17 +5,17 @@
 import { Font, Glyph, Path } from 'opentype.js';
 
 /** The signs, in groups: relations, operations, brackets, units, sets and logic, arrows, analysis. */
-export const SYM_TEXT = '=<>≤≥≠≈≡∼≅∝' + '+−±∓×÷⋅·∘' + '()[]{}|' + '°′″‴%' + '∞√∠⊥∥∈∉⊂⊃⊆⊇∪∩∖∅∀∃' + '→←↔⇒⇐⇔' + '∂∇∑∏∫';
+export const SYM_TEXT = '=<>≤≥≠≈≡∼≅∝' + '+−±∓×÷⋅·∘' + '()[]{}|' + '°˚º′″‴%' + '∞√∠⊥∥∈∉⊂⊃⊆⊇∪∩∖∅∀∃' + '→←↔⇒⇐⇔' + '∂∇∑∏∫';
 const CPS = [...SYM_TEXT].map(c => c.codePointAt(0));
 const SET = new Set(CPS);
 /** Is this character drawn from the symbol font? */
-/** Signs that a text font draws in its own style when it has no math version (Lato, Roboto…): degree, primes, percent,
- *  brackets. Fonts with a math version (the font sets) take these from the formulas too. */
-const TEXTISH = new Set([...'°′″‴%()[]{}|'].map(c => c.codePointAt(0)));
+/** Signs that a text font draws in its own style when it has no math version (Lato, Roboto…): primes, percent,
+ *  brackets. Degree glyphs (° ˚ º) always use the math font's \degree glyph. */
+const TEXTISH = new Set([...'′″‴%()[]{}|'].map(c => c.codePointAt(0)));
 /** Is this character drawn from the symbol font? mathFamily: the text font has a math version (Bonum, Pagella…). */
 export const isSymbol = (cp, mathFamily = true) => SET.has(cp) && !!fonts && (mathFamily || !TEXTISH.has(cp));
 /** TeX using every sign above, so the math font's parts holding them are loaded before the font is made. */
-export const SYM_FORCE = '=<>\\le\\ge\\ne\\approx\\equiv\\sim\\cong\\propto+-\\pm\\mp\\times\\div\\cdot\\circ()[]\\{\\}|'
+export const SYM_FORCE = '=<>\\le\\ge\\ne\\approx\\equiv\\sim\\cong\\propto+-\\pm\\mp\\times\\div\\cdot\\circ()[]\\{\\}|\\degree'
   + '\\text{°·′″‴%}\\infty\\surd\\angle\\perp\\parallel\\in\\notin\\subset\\supset\\subseteq\\supseteq\\cup\\cap\\setminus\\emptyset\\forall\\exists'
   + '\\to\\leftarrow\\leftrightarrow\\Rightarrow\\Leftarrow\\Leftrightarrow\\partial\\nabla\\sum\\prod\\int';
 const NAME = 'Doksi Symbols';
@@ -54,7 +54,7 @@ function makeFont(chars, fallback, k, sup = 0.36, shapes = {}) {
       glyphs.push(new Glyph({ name: 'sup' + cp.toString(16), unicode: cp, advanceWidth: Math.round(sh.adv * k), path: glyphPath(sh.p, sh.s * k, sh.dy * k, sh.dx * k) }));
       continue;
     }
-    const SUP = { 0xB0: 0x2218, 0x2032: 0x2032, 0x2033: 0x2033, 0x2034: 0x2034 };
+    const SUP = { 0x2032: 0x2032, 0x2033: 0x2033, 0x2034: 0x2034 };
     if (SUP[cp]) {
       const src = SUP[cp], c = (chars[src] && chars[src][3] && chars[src][3].p) ? chars[src] : fallback[src];
       if (c && c[3] && c[3].p) {
@@ -63,7 +63,8 @@ function makeFont(chars, fallback, k, sup = 0.36, shapes = {}) {
         continue;
       }
     }
-    const d = (chars[cp] && chars[cp][3] && chars[cp][3].p) ? chars[cp] : fallback[cp];
+    const srcCp = (cp === 0x02DA || cp === 0x00BA) ? 0xB0 : cp;
+    const d = (chars[srcCp] && chars[srcCp][3] && chars[srcCp][3].p) ? chars[srcCp] : fallback[srcCp];
     if (!d || !d[3] || !d[3].p) continue;
     glyphs.push(new Glyph({ name: 'u' + cp.toString(16), unicode: cp, advanceWidth: Math.round(d[2] * 1000 * k), path: glyphPath(d[3].p, k) }));
   }
