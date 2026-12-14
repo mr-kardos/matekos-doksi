@@ -119,3 +119,19 @@ test('DOCX resolves ../ relative paths, keeps borders on empty tblBorders, and r
   const badBuf = await badZ.generateAsync({ type: 'uint8array' });
   await assert.rejects(() => importDocx(badBuf), /XML-tartalma sérült/);
 });
+
+test('OMML reads m:val on m:degHide and m:nor so nth roots keep their index and m:nor=0 stays math', async () => {
+  const cbrt = '<m:oMath><m:rad><m:radPr><m:degHide m:val="0"/></m:radPr><m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad></m:oMath>';
+  const nth = '<m:oMath><m:rad><m:radPr><m:degHide m:val="off"/></m:radPr><m:deg><m:r><m:t>n</m:t></m:r></m:deg><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:rad></m:oMath>';
+  const sqrtHidden = '<m:oMath><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg><m:r><m:t>2</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad></m:oMath>';
+  const sqrtDefault = '<m:oMath><m:rad><m:radPr><m:degHide/></m:radPr><m:deg><m:r><m:t>2</m:t></m:r></m:deg><m:e><m:r><m:t>y</m:t></m:r></m:e></m:rad></m:oMath>';
+  const norOff = '<m:oMath><m:r><m:rPr><m:nor m:val="0"/></m:rPr><m:t>xy</m:t></m:r></m:oMath>';
+  const norOn = '<m:oMath><m:r><m:rPr><m:nor m:val="1"/></m:rPr><m:t>ha</m:t></m:r></m:oMath>';
+  const r = await importDocx(await docx(`<w:p>${cbrt}</w:p><w:p>${nth}</w:p><w:p>${sqrtHidden}</w:p><w:p>${sqrtDefault}</w:p><w:p>${norOff}</w:p><w:p>${norOn}</w:p>`));
+  assert.equal(r.doc.content[0].content[0].attrs.tex, '\\sqrt[3]{x}');
+  assert.equal(r.doc.content[1].content[0].attrs.tex, '\\sqrt[n]{a+b}');
+  assert.equal(r.doc.content[2].content[0].attrs.tex, '\\sqrt{x}');
+  assert.equal(r.doc.content[3].content[0].attrs.tex, '\\sqrt{y}');
+  assert.equal(r.doc.content[4].content[0].attrs.tex, 'xy');
+  assert.equal(r.doc.content[5].content[0].attrs.tex, '\\text{ha}');
+});

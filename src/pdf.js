@@ -122,12 +122,17 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
   doc.setProperties({ title: title || 'Dokumentum', creator: 'Matekos Doksi' });
 
   const sr = stackEl.getBoundingClientRect();
-  const loc = (cx, cy) => {
+  const locOn = (cx, cy, p) => {
     const x = (cx - sr.left) / scale, y = (cy - sr.top) / scale;
-    const p = Math.min(pages - 1, Math.max(0, Math.floor(y / g.P)));
     return { p, x: (x - g.sheetX(p)) * PT, y: (y - p * g.P) * PT };
   };
-  const L = Array.from({ length: pages }, () => ({ bg: [], img: [], line: [], text: [], math: [], path: [] }));
+  const loc = (cx, cy) => {
+    const y = (cy - sr.top) / scale;
+    const p = Math.min(pages - 1, Math.max(0, Math.floor(y / g.P)));
+    return locOn(cx, cy, p);
+  };
+  const L = Array.from({ length: pages }, () => ({ bg: [], img: [], imgOver: [], line: [], text: [], math: [], path: [] }));
+  let failedImages = 0, failedMath = 0;
   const range = document.createRange();
   const pt = px => px / scale * PT;
 
@@ -140,8 +145,8 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
     L[a.p].img.push({ x: a.x, y: a.y, w: w * PT, h: h * PT, url, fmt: 'PNG' });
   };
 
-  // ---- backgrounds (highlight, line shading, cell fill) ----
-  for (const el of editorDom.querySelectorAll('*')) {
+  // ---- backgrounds (highlight, line shading, cell fill, header/footer highlights) ----
+  for (const el of [...editorDom.querySelectorAll('*'), ...pagesEl.querySelectorAll('.hf mark, .hf .hf-text *')]) {
     if (el.closest(SKIP) || el.closest('svg') || el.classList.contains('pg-row') || el.closest('.pg-row')) continue;
     const cs = getComputedStyle(el);
     if (el.classList.contains('shaded')) {
@@ -195,10 +200,11 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
       L[a1.p].line.push({ x1: a1.x, y1: a1.y, x2: a1.x + pt(r.width), y2: a1.y, w: w * PT, c: col });
     }
   }
-  // ---- tab leaders (dots / line) ----
+  // ---- tab leaders (dots / dash / line) ----
   for (const root of [editorDom, pagesEl]) for (const t of root.querySelectorAll('span.tab[data-leader]')) {
-    const r = t.getBoundingClientRect(); if (r.width < 2) continue;
-    const cs = getComputedStyle(t), col = rgb(cs.color) || { r: 0, g: 0, b: 0 }, dot = t.dataset.leader === 'dot';
+    const target = t.querySelector('.tab-sp') || t;
+    const r = target.getBoundingClientRect(); if (r.width < 2) continue;
+    const cs = getComputedStyle(target), col = rgb(cs.color) || { r: 0, g: 0, b: 0 }, dot = t.dataset.leader === 'dot';
     if (dot) {                                         // round dots like periods, on the baseline, aligned to the right end
       const em = parseFloat(cs.fontSize) * PT, step = 0.28 * em, a1 = loc(r.left, r.bottom), x2 = a1.x + pt(r.width);
       const n = Math.floor(pt(r.width) / step); if (n < 1) continue;
@@ -207,7 +213,8 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
       continue;
     }
     const a1 = loc(r.left, r.bottom), w = 0.6;
-    L[a1.p].line.push({ x1: a1.x, y1: a1.y, x2: a1.x + pt(r.width), y2: a1.y, w, c: col, dash: null, cap: null });
+    const dash = t.dataset.leader === 'dash' ? [3, 2] : null;
+    L[a1.p].line.push({ x1: a1.x, y1: a1.y, x2: a1.x + pt(r.width), y2: a1.y, w, c: col, dash, cap: null });
   }
   // ---- table borders (resolved like the browser's collapsed-border model) ----
   for (const table of editorDom.querySelectorAll('table')) {
@@ -250,16 +257,23 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
     for (const im of root.querySelectorAll('img')) {
       if (im.closest('.no-print,.wm') || !im.complete || !im.naturalWidth) continue;
       const r = im.getBoundingClientRect(); if (r.width < 0.5) continue;
-      const a = loc(r.left, r.top), d = imageData(im, r.width / scale, r.height / scale);
-      // a cropped picture: only the part inside its frame; transparency as set
+      let d;
+      try { d = imageData(im, r.width / scale, r.height / scale); }
+      catch (e) { failedImages++; console.warn('PDF image data failed', e); continue; }
+      // a cropped picture: anchor to its frame's page so top-of-page crops never land on the previous page
       const fr = im.closest('.imgw.cropped, .imgw.rounded'), op = parseFloat(im.style.opacity);
-      let clip = null;
+      const over = !!im.closest('.imgw.over');
+      let a, clip = null;
       if (fr) {
         const q = fr.getBoundingClientRect(), c = loc(q.left, q.top), rp = +fr.dataset.rad || 0;
         const rr = rp ? Math.min(q.width, q.height) * rp / 100 : 0;
         clip = { x: c.x, y: c.y, w: pt(q.width), h: pt(q.height), r: pt(rr) };
+        a = locOn(r.left, r.top, c.p);
+      } else {
+        a = loc(r.left, r.top);
       }
-      L[a.p].img.push({ x: a.x, y: a.y, w: pt(r.width), h: pt(r.height), url: d.url, fmt: d.fmt, clip, op: op > 0 && op < 1 ? op : null });
+      const bucket = over ? L[a.p].imgOver : L[a.p].img;
+      bucket.push({ x: a.x, y: a.y, w: pt(r.width), h: pt(r.height), url: d.url, fmt: d.fmt, clip, op: op > 0 && op < 1 ? op : null });
     }
   }
   // ---- text ----
@@ -371,10 +385,14 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
   const wmImgEl = pagesEl.querySelector('.wm img');
   let wmImage = null;
   if (wm.type === 'image' && wm.img && wmImgEl && wmImgEl.naturalWidth) {
-    const w = (+wm.imgWidth || 60) / 100 * g.W, h = w * wmImgEl.naturalHeight / wmImgEl.naturalWidth;
-    const ang = (+wm.imgAngle || 0) * Math.PI / 180, bw = Math.abs(w * Math.cos(ang)) + Math.abs(h * Math.sin(ang)), bh = Math.abs(w * Math.sin(ang)) + Math.abs(h * Math.cos(ang));
-    const url = ang ? canvasPNG(x => { x.translate(bw / 2, bh / 2); x.rotate(ang); x.drawImage(wmImgEl, -w / 2, -h / 2, w, h); }, bw, bh, 200) : imageData(wmImgEl, w, h).url;
-    wmImage = { url, fmt: ang ? 'PNG' : imageData(wmImgEl, w, h).fmt, w: bw * PT, h: bh * PT };
+    try {
+      const w = (+wm.imgWidth || 60) / 100 * g.W, h = w * wmImgEl.naturalHeight / wmImgEl.naturalWidth;
+      const ang = (+wm.imgAngle || 0) * Math.PI / 180, bw = Math.abs(w * Math.cos(ang)) + Math.abs(h * Math.sin(ang)), bh = Math.abs(w * Math.sin(ang)) + Math.abs(h * Math.cos(ang));
+      const imgD = ang
+        ? { url: canvasPNG(x => { x.translate(bw / 2, bh / 2); x.rotate(ang); x.drawImage(wmImgEl, -w / 2, -h / 2, w, h); }, bw, bh, 200), fmt: 'PNG' }
+        : imageData(wmImgEl, w, h);
+      wmImage = { url: imgD.url, fmt: imgD.fmt, w: bw * PT, h: bh * PT };
+    } catch (e) { failedImages++; console.warn('PDF watermark image data failed', e); }
   }
   // text watermark: measure the real (unrotated) layout of the on-screen watermark, then rotate it the same way
   let wmText = null;
@@ -411,7 +429,17 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
     const href = a.getAttribute('href'); if (!/^(https?|mailto):/i.test(href)) continue;
     for (const r of a.getClientRects()) { if (r.width < 0.5) continue; const q = loc(r.left, r.top); links[q.p].push({ x: q.x, y: q.y, w: pt(r.width), h: pt(r.height), href }); }
   }
-  let failedImages = 0, failedMath = 0;
+  const drawImg = im => {
+    if (!fin(im.x, im.y, im.w, im.h)) return;
+    let saved = false;
+    try {
+      if (im.clip || im.op) { doc.saveGraphicsState(); saved = true; }
+      if (im.op) doc.setGState(new doc.GState({ opacity: im.op }));
+      if (im.clip) { if (im.clip.r) doc.roundedRect(im.clip.x, im.clip.y, im.clip.w, im.clip.h, im.clip.r, im.clip.r, null); else doc.rect(im.clip.x, im.clip.y, im.clip.w, im.clip.h, null); doc.clip(); doc.discardPath(); }
+      doc.addImage(im.url, im.fmt, im.x, im.y, im.w, im.h, undefined, 'SLOW');
+    } catch (e) { failedImages++; console.warn('PDF image failed', e); }
+    finally { if (saved) doc.restoreGraphicsState(); }
+  };
   for (let i = 0; i < pages; i++) {
     doc.setPage(i + 1);
     const pg = L[i];
@@ -425,9 +453,12 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
       }
       doc.setGState(new doc.GState({ opacity: 1 }));
     } else if (wmImage) {
-      doc.setGState(new doc.GState({ opacity: +wm.opacity }));
-      doc.addImage(wmImage.url, wmImage.fmt, (Wp - wmImage.w) / 2, (Hp - wmImage.h) / 2, wmImage.w, wmImage.h, 'wm', 'SLOW');
-      doc.setGState(new doc.GState({ opacity: 1 }));
+      doc.saveGraphicsState();
+      try {
+        doc.setGState(new doc.GState({ opacity: +wm.opacity }));
+        doc.addImage(wmImage.url, wmImage.fmt, (Wp - wmImage.w) / 2, (Hp - wmImage.h) / 2, wmImage.w, wmImage.h, 'wm', 'SLOW');
+      } catch (e) { failedImages++; console.warn('PDF watermark image failed', e); }
+      finally { doc.restoreGraphicsState(); }
     }
     for (const b of pg.bg) {
       if (!fin(b.x, b.y, b.w, b.h)) continue;
@@ -436,21 +467,11 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
       try { doc.setFillColor(b.c.r, b.c.g, b.c.b); doc.rect(b.x, b.y, b.w, b.h, 'F'); }
       finally { if (alpha) doc.restoreGraphicsState(); }
     }
-    for (const im of pg.img) {
-      if (!fin(im.x, im.y, im.w, im.h)) continue;
-      let saved = false;
-      try {
-        if (im.clip || im.op) { doc.saveGraphicsState(); saved = true; }
-        if (im.op) doc.setGState(new doc.GState({ opacity: im.op }));
-        if (im.clip) { if (im.clip.r) doc.roundedRect(im.clip.x, im.clip.y, im.clip.w, im.clip.h, im.clip.r, im.clip.r, null); else doc.rect(im.clip.x, im.clip.y, im.clip.w, im.clip.h, null); doc.clip(); doc.discardPath(); }
-        doc.addImage(im.url, im.fmt, im.x, im.y, im.w, im.h, undefined, 'SLOW');
-      } catch (e) { failedImages++; console.warn('PDF image failed', e); }
-      finally { if (saved) doc.restoreGraphicsState(); }
-    }
+    for (const im of pg.img) drawImg(im);
     for (const l of pg.line) {
       if (!fin(l.x1, l.y1, l.x2, l.y2, l.w)) continue;
       doc.setDrawColor(l.c.r, l.c.g, l.c.b); doc.setLineWidth(l.w);
-      if (l.dash) { doc.setLineDashPattern(l.dash, 0); doc.setLineCap('round'); }
+      if (l.dash) { doc.setLineDashPattern(l.dash, 0); if (l.cap) doc.setLineCap(l.cap); }
       doc.line(l.x1, l.y1, l.x2, l.y2);
       if (l.dash) { doc.setLineDashPattern([], 0); doc.setLineCap('butt'); }
     }
@@ -465,6 +486,7 @@ export async function buildPDF({ editorDom, pagesEl, stackEl, scale, tpl, pages,
       try { await doc.svg(m.el, { x: m.x, y: m.y, width: m.w, height: m.h }); }
       catch (e) { failedMath++; console.warn('PDF math SVG failed', e); }
     }
+    for (const im of pg.imgOver) drawImg(im);
   }
   const blob = doc.output('blob');
   if (failedImages || failedMath) blob.pdfWarnings = { failedImages, failedMath };

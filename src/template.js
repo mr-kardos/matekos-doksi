@@ -45,6 +45,8 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SAFE_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+%?\s*)?\)|[a-z]{3,20})$/i;
 const SAFE_FONT = /^[a-z0-9_-]{0,40}$/i;
 const SAFE_ALIGN = new Set(['left', 'center', 'right', 'justify']);
+const SAFE_TAB_ALIGN = new Set(['left', 'center', 'right', 'decimal']);
+const SAFE_TAB_LEADER = new Set(['dot', 'dash', 'line']);
 const SAFE_NUM = new Set(['decimal', 'decimal-paren', 'lower-alpha', 'upper-alpha', 'lower-roman', 'upper-roman']);
 const SAFE_WM = new Set(['none', 'text', 'image']);
 const SAFE_IMG_SRC = /^(data:image\/[a-z0-9.+-]+;|blob:|$)/i;
@@ -85,8 +87,8 @@ export function normalizeTpl(t) {
   // older templates: header/footer used to start at the text margins
   if (t && t.margins && t.hfLeft == null) { out.hfLeft = (+t.margins.left || 25) + (+t.gutter || 0); out.hfRight = +t.margins.right || 25; }
   // v1 templates had a single header/footer and wm.on
-  if (t && t.header && 'l' in t.header) { out.header = { odd: { ...slot(), ...t.header }, even: { ...slot(), ...t.header }, first: { ...slot(), ...t.header } }; }
-  if (t && t.footer && 'l' in t.footer) { out.footer = { odd: { ...slot(), ...t.footer }, even: { ...slot(), ...t.footer }, first: { ...slot(), ...t.footer } }; }
+  if (t && t.header && 'l' in t.header) { out.header = { odd: { ...slot(), ...clone(t.header) }, even: { ...slot(), ...clone(t.header) }, first: { ...slot(), ...clone(t.header) } }; }
+  if (t && t.footer && 'l' in t.footer) { out.footer = { odd: { ...slot(), ...clone(t.footer) }, even: { ...slot(), ...clone(t.footer) }, first: { ...slot(), ...clone(t.footer) } }; }
   if (t && t.wm && 'on' in t.wm && !('type' in t.wm)) out.wm.type = t.wm.on ? 'text' : 'none';
   for (const k of ['header', 'footer']) for (const v of ['odd', 'even', 'first']) {
     const old = out[k][v] || {};
@@ -162,11 +164,25 @@ export function normalizeTpl(t) {
     s.firstLine = clampNum(s.firstLine, -5, 5, 0);
     s.spaceBefore = clampNum(s.spaceBefore, 0, 72, def.spaceBefore);
     s.spaceAfter = clampNum(s.spaceAfter, 0, 72, def.spaceAfter);
-    if (!Array.isArray(s.tabs)) s.tabs = [];
+    s.tabs = Array.isArray(s.tabs)
+      ? s.tabs
+        .filter(tb => tb && typeof tb === 'object')
+        .map(tb => {
+          const pos = +tb.pos;
+          if (!Number.isFinite(pos) || pos <= 0 || pos >= 60) return null;
+          const tab = {
+            pos: Math.round(pos * 100) / 100,
+            align: SAFE_TAB_ALIGN.has(tb.align) ? tb.align : 'left'
+          };
+          if (SAFE_TAB_LEADER.has(tb.leader)) tab.leader = tb.leader;
+          return tab;
+        })
+        .filter(Boolean)
+      : [];
   }
   if (!out.lists || typeof out.lists !== 'object') out.lists = clone(DEFAULT_TPL.lists);
   if (!SAFE_NUM.has(out.lists.num)) out.lists.num = 'decimal';
-  if (!Array.isArray(out.hfRanges)) out.hfRanges = [];
+  out.hfRanges = Array.isArray(out.hfRanges) ? out.hfRanges.filter(r => r && typeof r === 'object') : [];
   return out;
 }
 

@@ -91,7 +91,7 @@ test('LaTeX fixes ghost list items, cell line breaks, 2D merged cells, symbols, 
   assert.match(b, /\\item\[\] \\begin\{enumerate\}/, 'ghost item emits \\item[]');
   assert.ok(b.includes('sor1\\newline sor2') && !b.includes('sor1\\\\'), 'cell hardBreak emits \\newline');
   assert.ok(b.includes('\\cellcolor[HTML]{E3F2FD}'), 'table cell shading exported');
-  assert.ok(b.includes('\\multicolumn{2}{|c|}{} & R2C3'), '2D merged cell uses \\multicolumn on covered row');
+  assert.ok(b.includes('\\cellcolor[HTML]{E3F2FD}\\multirow{-2}{=}{sor1\\newline sor2}') && b.includes('} & R2C3'), '2D shaded merged cell paints cellcolor on both rows and places negative multirow on bottom row');
 });
 
 test('LaTeX exports paragraph hanging indent with and without left indent', () => {
@@ -105,4 +105,53 @@ test('LaTeX exports paragraph hanging indent with and without left indent', () =
   const b = body(r);
   assert.ok(b.includes('{\\hangindent=1.5cm \\hangafter=1 Csak függő\\par}'), 'hanging without leftIndent');
   assert.ok(b.includes('{\\leftskip=1cm \\hangindent=1.5cm \\hangafter=1 Bal és függő\\par}'), 'hanging with leftIndent');
+});
+
+test('LaTeX fixes bold environments, subscript index commas, hardBreak before [, empty lists, mathtools, 0mm margins, and keeps display math inline', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      p({ type: 'math', attrs: { tex: '\\begin{cases} x & \\text{ha } x \\ge 0 \\\\ -x & \\text{ha } x < 0 \\end{cases}', display: true }, marks: [{ type: 'bold' }] }),
+      p(m('x_{1,2} = 3,14 + \\int_{0,5}^{1,5} a_{1,2,3}\\,dx')),
+      p(m('A \\xleftrightarrow{f} B')),
+      p(tx('Tartomány:'), { type: 'hardBreak' }, tx('[0; 1]'), { type: 'hardBreak' }),
+      { type: 'orderedList', content: [] },
+      { type: 'bulletList', content: [{ type: 'listItem', attrs: { ghost: true }, content: [] }] },
+      { type: 'table', content: [
+        { type: 'tableRow', content: [
+          { type: 'tableCell', attrs: { colspan: 2, rowspan: 2 }, content: [p(tx('AB'))] },
+          { type: 'tableCell', content: [p(tx('C'))] }
+        ] },
+        { type: 'tableRow', content: [{ type: 'tableCell', content: [p(tx('D'))] }] }
+      ] }
+    ]
+  };
+  const r = exportLatex(doc, 't', { margins: { top: 0, bottom: 0, left: 0, right: 0 } });
+  const b = body(r);
+
+  // Bold environment: no outer \boldsymbol{\begin{...}}, cells bolded, \text -> \textbf
+  assert.ok(!b.includes('\\boldsymbol{\\begin{'), 'must not wrap environment in outer \\boldsymbol');
+  assert.ok(b.includes('\\textbf{ha }'), 'bolds \\text inside bold formula');
+  assert.ok(b.includes('\\boldsymbol{ x }'), 'bolds inner cells');
+  // User requirement: standalone display:true math remains inline (not centered \[...\])
+  assert.ok(!b.includes('\\['), 'keeps display:true formulas inline as designed');
+
+  // Subscript index lists keep plain commas while real decimals (including integral limits) use {,}
+  assert.ok(b.includes('x_{1,2} = 3{,}14 + \\int_{0{,}5}^{1{,}5} a_{1,2,3}\\,dx'));
+
+  // mathtools loaded for \xleftrightarrow
+  assert.ok(r.tex.includes('\\usepackage{mathtools}'), 'loads mathtools for \\xleftrightarrow');
+
+  // hardBreak before [ emits \\{} and trailing hardBreak is trimmed
+  assert.ok(b.includes('Tartomány:\\\\{}\n[0; 1]'), 'escapes [ after line break with {}');
+  assert.ok(!b.includes('[0; 1]\\\\'), 'trims trailing hardBreak');
+
+  // Empty lists skipped
+  assert.ok(!b.includes('\\begin{enumerate}') && !b.includes('\\begin{itemize}'), 'skips empty lists');
+
+  // 0mm margins preserved
+  assert.ok(r.tex.includes('top=0mm,bottom=0mm,left=0mm,right=0mm'), 'preserves 0mm margins');
+
+  // Unshaded 2D merged cell keeps plain \multicolumn on covered row
+  assert.ok(b.includes('\\multicolumn{2}{|c|}{} & D'));
 });

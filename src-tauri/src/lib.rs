@@ -9,7 +9,36 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_fs::FsExt;
 
 /// Files the app was asked to open (double-clicked .mdoksi files), waiting for the window to pick them up.
-struct OpenedFiles(Mutex<Vec<String>>);
+struct OpenedFilesState {
+    queue: Vec<String>,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+    listener_ready: bool,
+}
+
+impl OpenedFilesState {
+    fn new(initial: Vec<String>) -> Self {
+        Self {
+            queue: initial,
+            listener_ready: false,
+        }
+    }
+
+    fn take(&mut self) -> Vec<String> {
+        self.listener_ready = true;
+        std::mem::take(&mut self.queue)
+    }
+
+    #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+    fn enqueue(&mut self, paths: &[String]) {
+        self.queue.extend(paths.iter().cloned());
+        if self.queue.len() > 32 {
+            let drain = self.queue.len() - 32;
+            self.queue.drain(..drain);
+        }
+    }
+}
+
+struct OpenedFiles(Mutex<OpenedFilesState>);
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 static NEXT_WIN: AtomicU64 = AtomicU64::new(1);
@@ -17,7 +46,7 @@ static NEXT_WIN: AtomicU64 = AtomicU64::new(1);
 #[tauri::command]
 fn take_opened_files(state: tauri::State<OpenedFiles>) -> Vec<String> {
     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    std::mem::take(&mut *guard)
+    guard.take()
 }
 
 /// Rename with short Windows retry/backoff for transient OneDrive/antivirus locks (os error 5 / 32).
@@ -142,8 +171,8 @@ async fn clipboard_rtf() -> String {
     .unwrap_or_default()
 }
 
-/// Validate that `path` refers to a Matekos Doksi document or template file (no NUL bytes, no `..`, allowed extension).
-fn validate_document_path(path: &str) -> Result<PathBuf, String> {
+/// Basic path hygiene: non-empty, no NUL bytes, no `..` parent traversal.
+fn validate_path_basics(path: &str) -> Result<PathBuf, String> {
     if path.is_empty() || path.contains('\0') {
         return Err("Érvénytelen fájlútvonal.".into());
     }
@@ -151,39 +180,100 @@ fn validate_document_path(path: &str) -> Result<PathBuf, String> {
     if p.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("Érvénytelen fájlútvonal.".into());
     }
+    Ok(p)
+}
+
+fn is_matekos_extension(p: &Path) -> bool {
     let ext = p
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase());
-    match ext.as_deref() {
-        Some("mdoksi" | "mdsab" | "kiadvany" | "html" | "htm" | "json") => Ok(p),
-        _ => Err("Csak Matekos Doksi dokumentum- vagy sablonfájl nyitható meg.".into()),
+    matches!(ext.as_deref(), Some("mdoksi" | "mdsab" | "kiadvany"))
+}
+
+fn is_legacy_extension(p: &Path) -> bool {
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    matches!(ext.as_deref(), Some("html" | "htm" | "json"))
+}
+
+/// Validate that `path` refers to a Matekos Doksi document or template file (no NUL bytes, no `..`, Matekos Doksi extension).
+fn validate_document_path(path: &str) -> Result<PathBuf, String> {
+    validate_document_path_with_scope(path, false)
+}
+
+/// Validate `path`, allowing generic legacy extensions (`.html`/`.htm`/`.json`) ONLY when already granted in `fs_scope`.
+fn validate_document_path_with_scope(path: &str, in_scope: bool) -> Result<PathBuf, String> {
+    let p = validate_path_basics(path)?;
+    if is_matekos_extension(&p) || (in_scope && is_legacy_extension(&p)) {
+        Ok(p)
+    } else {
+        Err("Csak Matekos Doksi dokumentum- vagy sablonfájl nyitható meg.".into())
     }
 }
 
+/// Verify that `text` carries a Matekos Doksi document/template magic header before returning unscoped
+/// content or granting `fs_scope` access.
+fn has_matekos_magic_header(text: &str) -> bool {
+    let clean = text.trim_start_matches('\u{FEFF}').trim_start();
+    if clean.starts_with('{') {
+        if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(clean)
+        {
+            return matches!(
+                map.get("app").and_then(|v| v.as_str()),
+                Some("matekos-doksi" | "matekos-doksi-sablon")
+            );
+        }
+        return false;
+    }
+    clean.contains("id=\"mdoksi-data\"")
+        || clean.contains("id='mdoksi-data'")
+        || clean.contains("id=\"kiadvany-data\"")
+        || clean.contains("id='kiadvany-data'")
+}
+
 /// Core validated document read (unit-tested independently of Tauri AppHandle).
-fn read_document_file_inner(path: &str) -> Result<(PathBuf, String), String> {
-    let p = validate_document_path(path)?;
+/// When `in_scope` is false, requires a Matekos Doksi extension AND a verified Matekos Doksi magic header.
+fn read_document_file_checked(path: &str, in_scope: bool) -> Result<(PathBuf, String, bool), String> {
+    let p = validate_document_path_with_scope(path, in_scope)?;
     let meta = fs::metadata(&p).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("A megadott útvonal nem fájl.".into());
     }
     let text = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    let valid_magic = has_matekos_magic_header(&text);
+    if !in_scope && !valid_magic {
+        return Err("Ez a fájl nem Matekos Doksi dokumentum.".into());
+    }
+    Ok((p, text, valid_magic))
+}
+
+/// Core validated unscoped document read (unit-tested independently of Tauri AppHandle).
+#[cfg(test)]
+fn read_document_file_inner(path: &str) -> Result<(PathBuf, String), String> {
+    let (p, text, _) = read_document_file_checked(path, false)?;
     Ok((p, text))
 }
 
 /// Read a Matekos Doksi document or template file by path (e.g. Home screen recent files after an app update)
-/// and grant `plugin-fs` scope for that file so subsequent saves and renames work without re-picking it.
+/// and grant `plugin-fs` scope ONLY after verifying Matekos Doksi magic headers.
 #[tauri::command]
 fn read_document_file(app: tauri::AppHandle, path: String) -> Result<String, String> {
-    let (p, text) = read_document_file_inner(&path)?;
-    let _ = app.fs_scope().allow_file(&p);
+    let basic = validate_path_basics(&path)?;
+    let in_scope = app.fs_scope().is_allowed(&basic);
+    let (p, text, valid_magic) = read_document_file_checked(&path, in_scope)?;
+    if !in_scope && valid_magic {
+        let _ = app.fs_scope().allow_file(&p);
+    }
     Ok(text)
 }
 
 /// Check whether a Matekos Doksi document or template file still exists at `path` (even when `plugin-fs` scope was reset by an update).
 #[tauri::command]
-fn document_file_exists(path: String) -> Result<bool, String> {
-    let p = validate_document_path(&path)?;
+fn document_file_exists(app: tauri::AppHandle, path: String) -> Result<bool, String> {
+    let basic = validate_path_basics(&path)?;
+    let in_scope = app.fs_scope().is_allowed(&basic);
+    let p = validate_document_path_with_scope(&path, in_scope)?;
     Ok(p.is_file())
 }
 
@@ -249,7 +339,7 @@ fn is_same_existing_file(a: &Path, b: &Path) -> bool {
 fn rename_document_inner(f: &Path, t: &Path) -> Result<(), String> {
     let ext = |p: &Path| p.extension().map(|e| e.to_string_lossy().to_lowercase());
     let has_parent_dir = |p: &Path| p.components().any(|c| matches!(c, Component::ParentDir));
-    if has_parent_dir(t) || f.parent() != t.parent() || ext(f) != ext(t) || t.file_name().is_none() {
+    if has_parent_dir(f) || has_parent_dir(t) || f.parent() != t.parent() || ext(f) != ext(t) || t.file_name().is_none() {
         return Err("A fájl csak ugyanabban a mappában nevezhető át.".into());
     }
     let new_name = t.file_name().unwrap().to_string_lossy();
@@ -317,7 +407,8 @@ pub fn run() {
     // Windows / Linux: double-clicked documents arrive as command-line arguments
     let files: Vec<String> = std::env::args()
         .skip(1)
-        .filter(|a| !a.starts_with('-') && Path::new(a).exists())
+        .filter(|a| !a.starts_with('-'))
+        .filter(|a| validate_document_path(a).map(|p| p.is_file()).unwrap_or(false))
         .collect();
 
     let app = tauri::Builder::default()
@@ -326,7 +417,7 @@ pub fn run() {
         // the files the user chose stay usable after a restart (recent documents, the document being edited)
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(OpenedFiles(Mutex::new(files.clone())))
+        .manage(OpenedFiles(Mutex::new(OpenedFilesState::new(files.clone()))))
         .invoke_handler(tauri::generate_handler![
             take_opened_files,
             read_document_file,
@@ -351,21 +442,45 @@ pub fn run() {
             let paths: Vec<String> = urls
                 .iter()
                 .filter_map(|u| u.to_file_path().ok())
-                .map(|p| p.to_string_lossy().to_string())
+                .filter_map(|p| {
+                    let s = p.to_string_lossy().to_string();
+                    validate_document_path(&s)
+                        .ok()
+                        .filter(|vp| vp.is_file())
+                        .map(|_| s)
+                })
                 .collect();
-            for p in &paths {
-                let _ = handle.fs_scope().allow_file(p);
-            }
-            if let Some(state) = handle.try_state::<OpenedFiles>() {
-                let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-                guard.extend(paths.iter().cloned());
-                // Keep queue bounded in case the frontend already consumes live "open-files" events
-                if guard.len() > 32 {
-                    let drain = guard.len() - 32;
-                    guard.drain(..drain);
+            if !paths.is_empty() {
+                for p in &paths {
+                    let _ = handle.fs_scope().allow_file(p);
+                }
+                let listener_ready = handle
+                    .try_state::<OpenedFiles>()
+                    .map(|st| {
+                        st.0.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .listener_ready
+                    })
+                    .unwrap_or(false);
+                // Target only the focused (or main) window rather than broadcasting to every window.
+                let target_win = if listener_ready {
+                    let wins = handle.webview_windows();
+                    wins.values()
+                        .find(|w| w.is_focused().unwrap_or(false))
+                        .cloned()
+                        .or_else(|| handle.get_webview_window("main"))
+                        .or_else(|| wins.values().next().cloned())
+                } else {
+                    None
+                };
+                if let Some(win) = target_win {
+                    let _ = win.set_focus();
+                    let _ = win.emit("open-files", paths);
+                } else if let Some(state) = handle.try_state::<OpenedFiles>() {
+                    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.enqueue(&paths);
                 }
             }
-            let _ = handle.emit("open-files", paths);
         }
         let _ = (&handle, &event);
     });
@@ -374,8 +489,9 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_reserved_filename, read_document_file_inner, rename_document_inner,
-        validate_document_path, write_atomic,
+        has_matekos_magic_header, is_reserved_filename, read_document_file_checked,
+        read_document_file_inner, rename_document_inner, validate_document_path,
+        validate_document_path_with_scope, write_atomic, OpenedFilesState,
     };
     use std::fs;
     use std::path::PathBuf;
@@ -499,5 +615,76 @@ mod tests {
         assert!(read_document_file_inner(dir.join("missing.mdoksi").to_str().unwrap()).is_err());
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_document_file_blocks_unscoped_generic_extensions_and_missing_magic_headers() {
+        let dir = temp_test_dir("read-sec");
+        let secret_json = dir.join("creds.json");
+        let secret_html = dir.join("page.html");
+        let fake_mdoksi = dir.join("spoofed.mdoksi");
+        let legacy_html = dir.join("old.html");
+        let bom_doc = dir.join("bom.mdoksi");
+        let kiadvany_html = dir.join("regi.kiadvany");
+
+        fs::write(&secret_json, "{\"apiKey\":\"top-secret\"}").unwrap();
+        fs::write(&secret_html, "<html><body>private</body></html>").unwrap();
+        fs::write(&fake_mdoksi, "{\"secret\":\"not-a-matekos-file\"}").unwrap();
+        fs::write(
+            &legacy_html,
+            "<!doctype html><script id=\"mdoksi-data\">{\"app\":\"matekos-doksi\",\"v\":1}</script>",
+        )
+        .unwrap();
+        fs::write(&bom_doc, "\u{FEFF}{\"app\":\"matekos-doksi\",\"v\":2}").unwrap();
+        fs::write(
+            &kiadvany_html,
+            "<html><script id='kiadvany-data'>{}</script></html>",
+        )
+        .unwrap();
+
+        // Generic .json/.html/.htm are rejected when NOT already in fs_scope
+        assert!(validate_document_path(secret_json.to_str().unwrap()).is_err());
+        assert!(validate_document_path(secret_html.to_str().unwrap()).is_err());
+        assert!(read_document_file_inner(secret_json.to_str().unwrap()).is_err());
+        assert!(read_document_file_inner(secret_html.to_str().unwrap()).is_err());
+        assert!(read_document_file_inner(legacy_html.to_str().unwrap()).is_err());
+
+        // Even with .mdoksi extension, missing Matekos Doksi magic header is rejected unscoped
+        assert!(read_document_file_inner(fake_mdoksi.to_str().unwrap()).is_err());
+        assert!(!has_matekos_magic_header("{\"secret\":\"nope\"}"));
+        assert!(!has_matekos_magic_header("<html><body>hello</body></html>"));
+
+        // Valid Matekos Doksi magic headers pass unscoped (including UTF-8 BOM & legacy .kiadvany)
+        assert!(read_document_file_inner(bom_doc.to_str().unwrap()).is_ok());
+        assert!(read_document_file_inner(kiadvany_html.to_str().unwrap()).is_ok());
+
+        // When ALREADY in fs_scope (user explicitly picked via dialog), legacy .html/.json may be read
+        assert!(validate_document_path_with_scope(legacy_html.to_str().unwrap(), true).is_ok());
+        let (_, _, valid_legacy) =
+            read_document_file_checked(legacy_html.to_str().unwrap(), true).unwrap();
+        assert!(valid_legacy);
+        let (_, _, valid_secret) =
+            read_document_file_checked(secret_json.to_str().unwrap(), true).unwrap();
+        assert!(!valid_secret);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn opened_files_state_tracks_readiness_drains_and_caps_queue() {
+        let mut st = OpenedFilesState::new(vec!["a.mdoksi".into()]);
+        assert!(!st.listener_ready);
+        st.enqueue(&["b.mdoksi".into(), "c.mdoksi".into()]);
+        let taken = st.take();
+        assert_eq!(taken, vec!["a.mdoksi", "b.mdoksi", "c.mdoksi"]);
+        assert!(st.listener_ready);
+        assert!(st.take().is_empty());
+
+        let many: Vec<String> = (0..40).map(|i| format!("{i}.mdoksi")).collect();
+        st.enqueue(&many);
+        let capped = st.take();
+        assert_eq!(capped.len(), 32);
+        assert_eq!(capped[0], "8.mdoksi");
+        assert_eq!(capped[31], "39.mdoksi");
     }
 }

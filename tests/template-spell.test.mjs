@@ -62,6 +62,38 @@ test('normalizeTpl clamps extreme dimensions and sanitizes CSS-facing values', (
   assert.ok(g.contentBottom(0) - g.contentTop(0) > 50, 'printable height stays positive');
 });
 
+test('normalizeTpl sanitizes styles.*.tabs against XSS, out-of-range positions, and invalid align/leader', () => {
+  const t = normalizeTpl({
+    styles: {
+      p: {
+        tabs: [
+          null,
+          'bad',
+          { pos: '<img src=x onerror=alert(1)>', align: 'left' },
+          { pos: 0, align: 'left' },
+          { pos: -2, align: 'right' },
+          { pos: 60, align: 'center' },
+          { pos: Infinity, align: 'left' },
+          { pos: '4.5', align: 'right', leader: 'dot' },
+          { pos: 8.1234, align: 'decimal', leader: 'dash' },
+          { pos: 12, align: 'evil', leader: 'none' },
+          { pos: 15, align: 'center', leader: 'javascript:alert(1)' },
+          { pos: 16, align: 'left', leader: 'line' }
+        ]
+      },
+      h1: { tabs: 'not-an-array' }
+    }
+  });
+  assert.deepEqual(t.styles.p.tabs, [
+    { pos: 4.5, align: 'right', leader: 'dot' },
+    { pos: 8.12, align: 'decimal', leader: 'dash' },
+    { pos: 12, align: 'left' },
+    { pos: 15, align: 'center' },
+    { pos: 16, align: 'left', leader: 'line' }
+  ]);
+  assert.deepEqual(t.styles.h1.tabs, []);
+});
+
 test('feladatsor.mdsab preset normalizes cleanly without stripping images, fonts, or margins', () => {
   const raw = JSON.parse(fs.readFileSync(new URL('../public/presets/feladatsor.mdsab', import.meta.url), 'utf8'));
   assert.equal(raw.app, 'matekos-doksi-sablon');

@@ -45,7 +45,7 @@ function list5(r, stopAtEnd = true, depth = 0) {
       case R.LINE: {
         const o = r.u8();
         if (o & 0x08) nudge5(r);
-        if (o & 0x04) r.u8();                                       // line spacing
+        if (o & 0x04) r.u16();                                      // line spacing (16-bit integer)
         if (o & 0x02) { if (r.peek() === R.RULER) r.u8(); ruler(r); }
         out.push({t: 'line', kids: o & 0x01 ? [] : list5(r, true, depth + 1)});
         break;
@@ -122,7 +122,7 @@ function list3(r, depth = 0) {
     if (tag === 0) return out;
     const nud = () => { if (o & 0x08) { const a = r.u8(), c = r.u8(); if (a === 128 || c === 128) { r.u16(); r.u16(); } } };
     switch (tag) {
-      case 1: nud(); if (o & 0x04) r.u8(); if (o & 0x02) { if ((r.peek() & 15) === 7) r.u8(); ruler(r); } out.push({t: 'line', kids: o & 0x01 ? [] : list3(r, depth + 1)}); break;
+      case 1: nud(); if (o & 0x04) r.u16(); if (o & 0x02) { if ((r.peek() & 15) === 7) r.u8(); ruler(r); } out.push({t: 'line', kids: o & 0x01 ? [] : list3(r, depth + 1)}); break;
       case 2: {
         nud();
         const tf = r.u8() - 128;
@@ -142,7 +142,7 @@ function list3(r, depth = 0) {
       case 6: nud(); out.push({t: 'embell', e: r.u8()}); break;
       case 7: ruler(r); break;
       case 8: r.u8(); r.u8(); r.str(); break;                       // FONT
-      case 9: { const l = r.u8(); if (l === 101) r.u16(); else r.u8(); break; }   // SIZE
+      case 9: { const l = r.u8(); if (l === 101) r.u16(); else if (l === 100) { r.u8(); r.u16(); } else r.u8(); break; }   // SIZE
       case 10: case 11: case 12: case 13: case 14: break;           // FULL, SUB, SUB2, SYM, SUBSYM
       default: throw new Error('MTEF3: unknown record ' + tag);
     }
@@ -180,9 +180,14 @@ function charTeX(c) {
     return 'ΓΔΘΛΞΠΣΥΦΨΩ'.includes(String.fromCodePoint(code)) ? '\\' + N + ' ' : String.fromCodePoint(code); }
   return String.fromCodePoint(code);
 }
+const escMathText = s => s.replace(/[{}\\]/g, '').replace(/([%#&$_])/g, '\\$1').replace(/\^/g, '\\^{}');
 const FUNCS = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'tg', 'ctg', 'log', 'ln', 'lg', 'exp', 'lim', 'max', 'min', 'sup', 'inf', 'det', 'deg', 'dim', 'gcd', 'arcsin', 'arccos', 'arctan',
   'sinh', 'cosh', 'tanh', 'arctg', 'arcctg', 'sh', 'ch', 'th', 'arg', 'ker', 'Pr', 'mod']);
-const funcTeX = w => FUNCS.has(w) ? '\\' + w + ' ' : w === 'arc tg' || w === 'arctg' ? '\\arctg ' : `\\operatorname{${w}}`;
+const funcTeX = w => !w ? ''
+  : FUNCS.has(w) ? '\\' + w + ' '
+  : (w === 'arc tg' || w === 'arctg') ? '\\arctg '
+  : (w === 'arc ctg' || w === 'arcctg') ? '\\arcctg '
+  : `\\operatorname{${escMathText(w)}}`;
 
 const EMB = {2: '\\dot', 3: '\\ddot', 4: '\\dddot', 8: '\\tilde', 9: '\\hat', 11: '\\vec', 12: '\\overleftarrow', 13: '\\overleftrightarrow', 14: '\\vec', 15: '\\overleftarrow', 16: '\\overline',
   17: '\\overline', 19: '\\overset{\\frown}', 20: '\\overset{\\smile}', 24: '\\ddddot'};
@@ -202,7 +207,6 @@ function lineTeX(node) {
   if (node.t === 'matrix') return matrixTeX(node);
   return seqTeX(node.kids || []);
 }
-const escMathText = s => s.replace(/[{}\\]/g, '').replace(/([%#&$_])/g, '\\$1').replace(/\^/g, '\\^{}');
 /** A sequence of objects: groups function names and text, attaches scripts to what precedes them. */
 function seqTeX(kids) {
   let out = '', i = 0;
@@ -262,8 +266,8 @@ function tmplTeX(t) {
     case 12: return `\\underline{${S(0)}}`;
     case 13: return `\\overline{${S(0)}}`;
     case 14: {                                                     // arrow with text above / below
-      const top = S(0), bot = S(1), left = v & 0x10, both = v & 1;
-      const cmd = both ? '\\xleftrightarrow' : left ? '\\xleftarrow' : '\\xrightarrow';
+      const top = S(0), bot = S(1), hasLeft = !!(v & 0x10), hasRight = !!(v & 0x20), both = hasLeft && hasRight;
+      const cmd = both ? '\\xleftrightarrow' : hasLeft ? '\\xleftarrow' : '\\xrightarrow';
       return `${cmd}${bot.trim() ? `[${bot}]` : ''}{${top}}`;
     }
     case 15: case 16: case 17: case 18: case 19: case 20: case 21: case 22: {   // big operators: main, lower, upper, operator
@@ -274,7 +278,8 @@ function tmplTeX(t) {
       return `${op}${lo.trim() ? `_{${lo}}` : ''}${up.trim() ? `^{${up}}` : ''} ${S(0)}`;
     }
     case 23: { const lo = S(1), up = S(2); return `${S(0)}${lo.trim() ? `_{${lo}}` : ''}${up.trim() ? `^{${up}}` : ''}`; }   // lim, max …
-    case 24: case 25: return v & 1 ? `\\overbrace{${S(0)}}^{${S(1)}}` : `\\underbrace{${S(0)}}_{${S(1)}}`;
+    case 24: return S(1).trim() ? `\\underbrace{${S(0)}}_{${S(1)}}` : `\\underbrace{${S(0)}}`;
+    case 25: return S(1).trim() ? `\\overbrace{${S(0)}}^{${S(1)}}` : `\\overbrace{${S(0)}}`;
     case 26: return `${S(1)}\\,\\overline{)\\,${S(0)}}`;
     case 27: return `_{${S(0)}}`;
     case 28: return `^{${S(1) || S(0)}}`;

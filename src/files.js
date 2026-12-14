@@ -3,9 +3,11 @@ export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_I
 const DESKTOP_ONLY = 'Ez a funkció csak az asztali (Windows / macOS) alkalmazásban érhető el.';
 const WIN_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 export const safeName = t => {
-  let s = String(t || 'dokumentum').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '').replace(/[. ]+$/, '').trim().slice(0, 120);
+  let s = String(t || 'dokumentum').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '').trim().slice(0, 120).replace(/[. ]+$/, '').trim();
   if (!s) return 'dokumentum';
-  if (WIN_RESERVED.test(s)) s += '_';
+  const dot = s.indexOf('.');
+  const stem = (dot >= 0 ? s.slice(0, dot) : s).trim();
+  if (WIN_RESERVED.test(stem)) s = dot >= 0 ? stem + '_' + s.slice(dot) : s + '_';
   return s;
 };
 const baseName = p => String(p).split(/[\\/]/).pop();
@@ -154,9 +156,20 @@ export async function reopenWithDialog(path) {
 export async function watchOpenedFiles(onFile) {
   const { invoke } = await import('@tauri-apps/api/core');
   const { listen } = await import('@tauri-apps/api/event');
-  await listen('open-files', e => { const p = e.payload && e.payload[0]; if (p) onFile(p); });
+  await listen('open-files', async e => {
+    const paths = Array.isArray(e.payload) ? e.payload.filter(Boolean) : (e.payload ? [e.payload] : []);
+    if (!paths.length) return;
+    await onFile(paths[0]);
+    for (const extra of paths.slice(1)) {
+      try { await openNewWindow({ path: extra }); } catch (err) { /* ignore */ }
+    }
+  });
   const first = await invoke('take_opened_files');
-  return first && first.length ? first[0] : null;
+  const list = Array.isArray(first) ? first.filter(Boolean) : [];
+  for (const extra of list.slice(1)) {
+    try { await openNewWindow({ path: extra }); } catch (err) { /* ignore */ }
+  }
+  return list.length ? list[0] : null;
 }
 
 /** Save an exported file (text or bytes) to a place the user chooses. Returns the file name, or null if cancelled. */
@@ -287,18 +300,22 @@ async function liveSlots() {
 function claimHeartbeat(id) {
   const beat = () => { try { localStorage.setItem(ALIVE + id, String(Date.now())); } catch (e) { /* ignore */ } };
   beat(); const t = setInterval(beat, 3000);
-  const stop = () => { clearInterval(t); try { localStorage.removeItem(ALIVE + id); } catch (e) { /* ignore */ } };
+  const stop = () => { clearInterval(t); try { removeEventListener('pagehide', stop); } catch (e) { /* ignore */ } try { localStorage.removeItem(ALIVE + id); } catch (e) { /* ignore */ } };
   addEventListener('pagehide', stop);
   return stop;
 }
 /** Take a slot for this window. Resolves to a release function, or to null when another window owns the slot.
- *  wait = true: this window's own slot after a reload – wait until the old page has let it go. */
-function claim(id, wait = false) {
+ *  wait = true: this window's own slot after a reload – wait until the old page has let it go (optional AbortSignal). */
+function claim(id, wait = false, signal = null) {
   if (hasLocks()) return new Promise(res => {
-    navigator.locks.request(LOCK + id, wait ? {} : { ifAvailable: true }, lock => {
+    const lockOpts = wait ? (signal ? { signal } : {}) : { ifAvailable: true };
+    navigator.locks.request(LOCK + id, lockOpts, lock => {
       if (!lock) { res(null); return undefined; }
       return new Promise(release => res(() => release()));
-    }).catch(() => res(claimHeartbeat(id)));
+    }).catch(err => {
+      if (signal?.aborted || (err && err.name === 'AbortError')) { res(null); return; }
+      res(claimHeartbeat(id));
+    });
   });
   // older systems without the Locks API: a heartbeat
   return Promise.resolve(claimHeartbeat(id));
@@ -370,9 +387,25 @@ export async function loadAutosave(fresh = false) {
     }
     if (own) {
       slot = own;
-      // await lock on reload (bounded so a duplicated tab / mock lock never deadlocks)
-      const rel = await claim(slot, false);
-      if (!rel) await Promise.race([claim(slot, true), new Promise(r => setTimeout(r, 150))]);
+      // await lock on reload (bounded with AbortController so a duplicated tab never hijacks another tab's slot/media)
+      let rel = await claim(slot, false);
+      if (!rel) {
+        let timedOut = false;
+        const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        let timer = 0;
+        const waitP = claim(slot, true, ac?.signal).then(r => {
+          if (r && timedOut) { r(); return null; }
+          return r;
+        });
+        const timeoutP = new Promise(r => { timer = setTimeout(() => { timedOut = true; ac?.abort(); r(null); }, 150); });
+        rel = await Promise.race([waitP, timeoutP]);
+        clearTimeout(timer);
+        if (!rel) {
+          slot = newSlot();
+          await claim(slot, true);
+          try { sessionStorage.setItem(SLOT_KEY, slot); } catch (e) { /* ignore */ }
+        }
+      }
       const live = await liveSlots(), free = [];
       for (const id of ids) if (id !== slot && !live.has(id)) { const v = await req(store('readonly').get('doc:' + id)); if (v) free.push({ id, v }); }
       free.sort((a, b) => (b.v.at || 0) - (a.v.at || 0));
@@ -406,10 +439,15 @@ export async function refreshDrafts() {
   let db = null;
   try {
     db = await idb();
-    const s = db.transaction(STORE, 'readonly').objectStore(STORE);
-    const ids = (await req(s.getAllKeys())).filter(k => typeof k === 'string' && k.startsWith('doc:')).map(k => k.slice(4));
+    const store = () => db.transaction(STORE, 'readonly').objectStore(STORE);
+    const ids = (await req(store().getAllKeys())).filter(k => typeof k === 'string' && k.startsWith('doc:')).map(k => k.slice(4));
     const live = await liveSlots(), free = [];
-    for (const id of ids) if (id !== slot && !live.has(id)) { const v = await req(s.get('doc:' + id)); if (v && v.dirty && (v.doc || v.html)) free.push({ id, v }); }
+    const want = ids.filter(id => id !== slot && !live.has(id));
+    if (want.length) {
+      const s = store();
+      const vals = await Promise.all(want.map(id => req(s.get('doc:' + id))));
+      want.forEach((id, i) => { const v = vals[i]; if (v && v.dirty && (v.doc || v.html)) free.push({ id, v }); });
+    }
     free.sort((a, b) => (b.v.at || 0) - (a.v.at || 0));
     drafts = free.map(({ id, v }) => draftInfo(id, v));
     return drafts;
@@ -440,17 +478,24 @@ export async function deleteDraft(id) {
     } finally { release(); }
   } catch (e) { return false; } finally { db?.close(); }
 }
-/** Take a recoverable draft out of the store (it continues in this window). Null when it is gone or open elsewhere. */
+/** Take a recoverable draft out of the store (persisting it to this window's slot BEFORE deleting the old draft).
+ *  Returns null when it is gone, open elsewhere, or could not be persisted safely. */
 export async function takeDraft(id) {
+  if (!id || id === slot) return null;
   let db = null;
   try {
     const release = await claim(id); if (!release) return null;
     try {
       db = await idb();
       const r = await readSlot(db, id);
+      if (!r) return null;
+      if (slot) {
+        const ok = await autosave(r.value);
+        if (!ok) return null;
+      }
       await removeSlot(db, id);
       drafts = drafts.filter(d => d.id !== id);
-      return r ? r.value : null;
+      return r.value;
     } finally { release(); }
   } catch (e) { return null; } finally { db?.close(); }
 }

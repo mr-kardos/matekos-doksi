@@ -11,7 +11,8 @@ const CM_PER_TWIP = 2.54 / 1440, MM_PER_TWIP = 25.4 / 1440;
 const kidsOf = (el, name) => el ? [...el.children].filter(c => c.tagName === name) : [];
 const kid = (el, name) => el ? [...el.children].find(c => c.tagName === name) || null : null;
 const val = (el, a = 'w:val') => el ? el.getAttribute(a) : null;
-const on = el => !!el && !['0', 'false', 'off', 'none'].includes(String(val(el) ?? 'true'));
+const on = el => !!el && !['0', 'false', 'off', 'none'].includes(String(val(el) ?? 'true').toLowerCase());
+const onM = el => !!el && !['0', 'false', 'off', 'none'].includes(String(val(el, 'm:val') ?? 'true').toLowerCase());
 const parse = s => new DOMParser().parseFromString(s, 'application/xml');
 const round2 = v => Math.round(v * 100) / 100;
 
@@ -48,9 +49,9 @@ function omText(r) {
   const ts = kidsOf(r, 'm:t');
   // Word's clipboard HTML writes the text of a run without <m:t> (directly, or in its own HTML tags)
   let s = ts.length ? ts.map(t => t.textContent).join('') : [...r.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('');
-  const plain = kid(kid(r, 'm:rPr'), 'm:nor') || prop(r, 'm:rPr', 'm:sty') === 'p' && /^[A-Za-zÀ-ž]{2,}$/.test(s) && !FN.has(s);
+  const plain = onM(kid(kid(r, 'm:rPr'), 'm:nor')) || prop(r, 'm:rPr', 'm:sty') === 'p' && /^[A-Za-zÀ-ž]{2,}$/.test(s) && !FN.has(s);
   if (plain && /[A-Za-zÀ-ž]/.test(s)) return `\\text{${s.replace(/[{}\\]/g, '').replace(/([%#&$_])/g, '\\$1').replace(/\^/g, '\\^{}')}}`;
-  let out = kid(kid(r, 'm:rPr'), 'm:aln') ? '\u0001' : '';          // an alignment point of an equation system (see m:eqArr)
+  let out = onM(kid(kid(r, 'm:rPr'), 'm:aln')) ? '\u0001' : '';          // an alignment point of an equation system (see m:eqArr)
   for (const ch of s) out += OM_UNI[ch] ?? ch;
   return out.replace(/\b(sin|cos|tan|tg|ctg|cot|log|ln|lg|exp|lim)\b/g, '\\$1 ');
 }
@@ -70,7 +71,7 @@ function om(el) {
     case 'm:sSub': return `{${sub('m:e')}}_{${sub('m:sub')}}`;
     case 'm:sSubSup': return `{${sub('m:e')}}_{${sub('m:sub')}}^{${sub('m:sup')}}`;
     case 'm:sPre': return `{}_{${sub('m:sub')}}^{${sub('m:sup')}}{${sub('m:e')}}`;
-    case 'm:rad': { const hide = on(kid(kid(el, 'm:radPr'), 'm:degHide')) || !sub('m:deg').trim(); return hide ? `\\sqrt{${sub('m:e')}}` : `\\sqrt[${sub('m:deg')}]{${sub('m:e')}}`; }
+    case 'm:rad': { const hide = onM(kid(kid(el, 'm:radPr'), 'm:degHide')) || !sub('m:deg').trim(); return hide ? `\\sqrt{${sub('m:e')}}` : `\\sqrt[${sub('m:deg')}]{${sub('m:e')}}`; }
     case 'm:nary': {
       const c = prop(el, 'm:naryPr', 'm:chr') || '∫', op = NARY[c] || c, lo = sub('m:sub'), up = sub('m:sup');
       return `${op}${lo.trim() ? `_{${lo}}` : ''}${up.trim() ? `^{${up}}` : ''} ${sub('m:e')}`;
