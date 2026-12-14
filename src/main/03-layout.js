@@ -294,12 +294,105 @@ editor.view.dom.addEventListener('kv-pin', pinsSoon);
 let showMarks = load('matekosdoksi.marks') === '1', marksRaf = 0;
 // what the eye mode shows (the menu next to the eye button): text formatting, paragraph formatting, formulas highlighted
 const marksOpts = (() => { try { return { text: true, para: true, math: false, ...JSON.parse(load('matekosdoksi.marksOpts') || '{}') }; } catch (e) { return { text: true, para: true, math: false }; } })();
-let marksT = 0;
+let marksT = 0, marksActiveRaf = 0, lastSelBlocks = new Set();
+const pendingActiveBlocks = new Set();
+const marksFamLabel = css => { const f = familyFromCSS(css); return f ? familyLabel(f).replace(/ \(.*\)$/, '') : css.split(',')[0].replace(/['"]/g, ''); };
+function getSelBlocks() {
+  const selBlocks = new Set();
+  try {
+    const st = editor.state, sel = st.selection;
+    if (sel.empty) {
+      const $f = sel.$from;
+      if ($f.depth) { const d = editor.view.nodeDOM($f.before()); if (d && d.nodeType === 1) selBlocks.add(d); }
+    } else {
+      st.doc.nodesBetween(sel.from, sel.to, (n, pos) => {
+        if (n.type.name === 'paragraph' || n.type.name === 'heading') {
+          const d = editor.view.nodeDOM(pos);
+          if (d && d.nodeType === 1) selBlocks.add(d);
+          return false;
+        }
+      });
+    }
+  } catch (e) { /* ignore */ }
+  return selBlocks;
+}
+function isSingleBlockEdit(tr, state) {
+  if (!tr.docChanged || !tr.steps.length) return false;
+  const sel = state.selection;
+  if (!sel.empty || sel.$from.depth < 1) return false;
+  const $f = sel.$from;
+  if (!$f.parent.isTextblock) return false;
+  const bStart = $f.start(), bEnd = $f.end();
+  for (let i = 0; i < tr.steps.length; i++) {
+    const s = tr.steps[i];
+    if (typeof s.from !== 'number' || typeof s.to !== 'number') return false;
+    if (s.slice) {
+      if (s.slice.openStart > 0 || s.slice.openEnd > 0) return false;
+      let allInline = true;
+      s.slice.content.forEach(c => { if (!c.isInline) allInline = false; });
+      if (!allInline) return false;
+    }
+    const docBefore = tr.docs[i];
+    if (!docBefore || !docBefore.resolve(s.from).sameParent(docBefore.resolve(s.to))) return false;
+    const m = tr.mapping.slice(i);
+    if (m.map(s.from, 1) < bStart || m.map(s.to, -1) > bEnd) return false;
+  }
+  return true;
+}
+function marksActiveSoon() {
+  if (!showMarks || marksActiveRaf) return;
+  marksActiveRaf = requestAnimationFrame(() => {
+    marksActiveRaf = 0;
+    if (!showMarks || marksRaf) { pendingActiveBlocks.clear(); return; }
+    const l = $('#marksLayer');
+    if (!l || !l._mk) { pendingActiveBlocks.clear(); marksSoon(0); return; }
+    const selBlocks = getSelBlocks();
+    let needsFull = false;
+    for (const blk of pendingActiveBlocks) {
+      const res = updateBlockMarks(l, blk, editor.view.dom, stack, scale, tpl.styles, marksFamLabel, tpl.preset === 'ures', marksOpts, selBlocks.has(blk));
+      if (!res.updated || res.layoutShifted) needsFull = true;
+    }
+    pendingActiveBlocks.clear();
+    lastSelBlocks = selBlocks;
+    if (needsFull) marksSoon(140);
+  });
+}
+function marksOnTransaction(tr) {
+  if (!showMarks) return;
+  const l = $('#marksLayer');
+  if (!l || !l._mk) { marksSoon(tr.docChanged ? 140 : 0); return; }
+  const selBlocks = getSelBlocks();
+  if (!tr.docChanged) {
+    let same = selBlocks.size === lastSelBlocks.size;
+    if (same) for (const b of selBlocks) if (!lastSelBlocks.has(b)) { same = false; break; }
+    if (same) return;
+    for (const b of selBlocks) if (b.closest && b.closest('td,th')) { marksSoon(0); return; }
+    for (const b of lastSelBlocks) if (b.closest && b.closest('td,th')) { marksSoon(0); return; }
+    for (const b of lastSelBlocks) if (!selBlocks.has(b)) pendingActiveBlocks.add(b);
+    for (const b of selBlocks) if (!lastSelBlocks.has(b)) pendingActiveBlocks.add(b);
+    marksActiveSoon();
+    return;
+  }
+  if (isSingleBlockEdit(tr, editor.state)) {
+    const $f = editor.state.selection.$from;
+    const active = editor.view.nodeDOM($f.before());
+    if (active && active.nodeType === 1 && !active.closest('.hf')) {
+      pendingActiveBlocks.add(active);
+      for (const b of lastSelBlocks) if (!selBlocks.has(b)) pendingActiveBlocks.add(b);
+      marksActiveSoon();
+      return;
+    }
+  }
+  marksSoon(140);
+}
 function marksSoon(delay = 0) {
   if (!showMarks) {
     if (marksT) { clearTimeout(marksT); marksT = 0; }
     if (marksRaf) { cancelAnimationFrame(marksRaf); marksRaf = 0; }
-    const l = $('#marksLayer'); if (l && l.innerHTML) l.innerHTML = '';
+    if (marksActiveRaf) { cancelAnimationFrame(marksActiveRaf); marksActiveRaf = 0; }
+    pendingActiveBlocks.clear();
+    lastSelBlocks = new Set();
+    const l = $('#marksLayer'); if (l) { if (l.innerHTML) l.innerHTML = ''; l._mk = null; }
     return;
   }
   const run = () => {
@@ -307,26 +400,13 @@ function marksSoon(delay = 0) {
     if (marksRaf) return;
     marksRaf = requestAnimationFrame(() => {
       marksRaf = 0;
+      if (marksActiveRaf) { cancelAnimationFrame(marksActiveRaf); marksActiveRaf = 0; }
+      pendingActiveBlocks.clear();
       const l = $('#marksLayer');
-      if (!showMarks) { l.innerHTML = ''; return; }
-      const selBlocks = new Set();
-      try {
-        const st = editor.state, sel = st.selection;
-        if (sel.empty) {
-          const $f = sel.$from;
-          if ($f.depth) { const d = editor.view.nodeDOM($f.before()); if (d && d.nodeType === 1) selBlocks.add(d); }
-        } else {
-          st.doc.nodesBetween(sel.from, sel.to, (n, pos) => {
-            if (n.type.name === 'paragraph' || n.type.name === 'heading') {
-              const d = editor.view.nodeDOM(pos);
-              if (d && d.nodeType === 1) selBlocks.add(d);
-              return false;
-            }
-          });
-        }
-      } catch (e) { /* ignore */ }
-      drawMarks(l, editor.view.dom, stack, scale, tpl.styles, (css => { const f = familyFromCSS(css); return f ? familyLabel(f).replace(/ \(.*\)$/, '') : css.split(',')[0].replace(/['"]/g, ''); }), tpl.preset === 'ures', marksOpts, selBlocks);
-      drawPicAnchors();
+      if (!showMarks) { l.innerHTML = ''; l._mk = null; return; }
+      const selBlocks = getSelBlocks();
+      lastSelBlocks = selBlocks;
+      drawMarks(l, editor.view.dom, stack, scale, tpl.styles, marksFamLabel, tpl.preset === 'ures', marksOpts, selBlocks);
     });
   };
   if (delay > 0) { clearTimeout(marksT); marksT = setTimeout(run, delay); }

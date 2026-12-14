@@ -227,15 +227,6 @@ async function windowTheme() {
 }
 themeLabel(); windowTheme();
 if ($('#fVer')) $('#fVer').textContent = 'v' + APP_VERSION;
-$('#fHome')?.addEventListener('click', () => {
-  closePops();
-  flushFormulaEditorIfOpen();
-  safeFlushHF();
-  sessionOpen = true;
-  clearTimeout(autoT);
-  saveLocal();
-  showHome(true);
-});
 $('#fUpdates')?.addEventListener('click', () => { closePops(); openLink('https://github.com/mr-kardos/matekos-doksi/releases'); });
 $('#expPdf').addEventListener('click', doPdf);
 $('#expPrint').addEventListener('click', doPrint);

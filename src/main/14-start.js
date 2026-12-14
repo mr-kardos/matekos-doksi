@@ -67,6 +67,9 @@
   if (startAction === 'new') {
     tpl = startTpl(); $('#docTitle').value = 'Névtelen dokumentum'; editor.commands.setContent('<p></p>', { emitUpdate: false }); fillPanel(); applyTpl(true); resetTplHistory();
     dirty = false; editedNow = false; sessionOpen = true;
+  } else if (startOpenPath) {
+    tpl = startTpl(); $('#docTitle').value = 'Névtelen dokumentum'; editor.commands.setContent('<p></p>', { emitUpdate: false }); fillPanel(); applyTpl(true); resetTplHistory();
+    dirty = false; editedNow = false; sessionOpen = false;
   } else if (d && (d.doc || d.html)) {
     loadData(d);
     if (d.path) {
@@ -90,8 +93,8 @@
     showHome(false);
     setTimeout(() => editor.commands.focus('start'), 0);
   } else if (startOpenPath) {
-    showHome(false);
-    await openPath(startOpenPath);
+    const ok = await openPath(startOpenPath);
+    if (!ok) showHome(true);
   } else {
     showHome(true);
   }
@@ -114,4 +117,4 @@
 })();
 
 // Hooks for automated layout/print tests
-window.mdoksi = { runUpdateCheck, editor, openText: (text, name = 'teszt.mdoksi') => openedDocument({ data: parseDocumentFile(text), name }), editHF, closeHF, importDocx, importMarkdown, exportMarkdown, makePdf, get tpl() { return tpl; }, set tpl(t) { tpl = normalizeTpl(t); applyTpl(true); }, get pages() { return pageCount; }, ready, setZoom: z => { zoomMode = z; applyZoom(); }, setZoomAt: setZoom, renderThumbs };
+window.mdoksi = { runUpdateCheck, editor, openText: (text, name = 'teszt.mdoksi') => openedDocument({ data: parseDocumentFile(text), name }), showHome, editHF, closeHF, importDocx, importMarkdown, exportMarkdown, makePdf, get tpl() { return tpl; }, set tpl(t) { tpl = normalizeTpl(t); applyTpl(true); }, get pages() { return pageCount; }, ready, setZoom: z => { zoomMode = z; applyZoom(); }, setZoomAt: setZoom, renderThumbs };

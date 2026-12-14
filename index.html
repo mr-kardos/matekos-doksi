@@ -11,7 +11,7 @@
 <header class="app" id="app">
   <div class="bar1">
     <div class="b1left">
-      <button class="btn menubtn wbtn" data-pop="popFile" id="bFile" title="Új dokumentum, megnyitás, kezdőképernyő"><span>Fájl</span><svg class="ddi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button class="btn menubtn wbtn" data-pop="popFile" id="bFile" title="Új dokumentum, megnyitás, importálás"><span>Fájl</span><svg class="ddi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <button class="btn menubtn" data-pop="popExport" id="bExport" title="PDF-be mentés vagy nyomtatás – pontosan úgy, ahogy a képernyőn látszik"><span>Exportálás</span><svg class="ddi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <span class="split wbtn"><button class="btn primary" id="bSave" title="Mentés a dokumentum fájljába (Ctrl/⌘+S) – csak az első mentéskor kérdez rá a helyre">Mentés</button><button class="btn primary splitdd" data-pop="popSave" title="Mentés másként" aria-label="Mentés másként"><svg class="ddi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></span>
       <span class="b1sep"></span>
@@ -159,7 +159,10 @@
       </div>
       <div id="cmtList"></div>
     </section>
-    <section class="presetbox" id="presetBox"></section>
+    <section class="psec presetbox" id="presetBox" data-sec="presets">
+      <button class="psec-h" data-sec-toggle="presets"><span class="chev"></span><span>Sablonok</span></button>
+      <div class="psec-b" id="presetBody"></div>
+    </section>
     <section class="psec" data-sec="page">
       <button class="psec-h" data-sec-toggle="page"><span class="chev"></span><span>Oldal</span></button>
       <div class="psec-b">
@@ -261,7 +264,6 @@
   <button class="pitem mitem" id="fImport"><span class="cico" data-icon="fileImport"></span><span class="clbl">Word-dokumentum importálása (.docx)…</span></button>
   <button class="pitem mitem" id="fImportMd"><span class="cico" data-icon="fileImport"></span><span class="clbl">Markdown importálása (.md)…</span></button>
   <div class="psep"></div>
-  <button class="pitem mitem" id="fHome"><span class="cico" data-icon="home"></span><span class="clbl">Kezdőképernyő</span></button>
   <button class="pitem mitem" id="fTheme"></button>
   <button class="pitem mitem" id="fHelp"><span class="cico" data-icon="help"></span><span class="clbl">Súgó és billentyűparancsok</span><span class="phint">F1</span></button>
   <button class="pitem mitem" id="fUpdates"><span class="cico" data-icon="update"></span><span class="clbl">Frissítések keresése</span><span class="phint" id="fVer"></span></button>

@@ -13,7 +13,7 @@ Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, co
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
 after(() => server.close());
 
-const { drawMarks } = await server.ssrLoadModule('/src/marks.js');
+const { drawMarks, updateBlockMarks, firstLineBox } = await server.ssrLoadModule('/src/marks.js');
 const { sheetHTML, renderSheets, sheetsCacheKey, setHfHTML, setFirstPage } = await server.ssrLoadModule('/src/pages.js');
 const { drawShadeBands } = await server.ssrLoadModule('/src/shading.js');
 const { DEFAULT_TPL, normalizeTpl, geometry, MM } = await server.ssrLoadModule('/src/template.js');
@@ -735,5 +735,112 @@ test('pagination fixes: posAtCoords line-0 guard, tall bordered row, keepRun bef
     HTMLElement.prototype.addEventListener = origAdd;
     HTMLElement.prototype.removeEventListener = origRem;
     assert.strictEqual(removed, added, 'destroy() removes the exact kv-relayout listener');
+  }
+});
+
+test('marks.js aligns .mk-devs to first line, pushes right/left labels inward beside wrapped images, and supports incremental updateBlockMarks', () => {
+  const stack = document.getElementById('stack');
+  const layer = document.getElementById('layer');
+  const edDom = document.createElement('div');
+
+  // Paragraph 1: spaceBefore (paddingTop=24px) + right-side pin-sp (width=160px overlapping line 1)
+  const p1 = document.createElement('p');
+  p1.style.paddingTop = '24px';
+  p1.style.lineHeight = '20px';
+  p1.style.marginRight = '30px';
+  p1.setAttribute('data-lh', '1.5');
+  const pinR = document.createElement('span');
+  pinR.className = 'pin-sp';
+  pinR.style.cssText = 'float:right;width:160px;height:60px;';
+  const t1 = document.createTextNode('Első sor szöveg');
+  p1.append(pinR, t1);
+
+  // Paragraph 2: normal paragraph with left-side pin-sp (width=120px) and left indent 40px
+  const p2 = document.createElement('p');
+  p2.style.marginLeft = '40px';
+  p2.style.lineHeight = '20px';
+  const pinL = document.createElement('span');
+  pinL.className = 'pin-sp';
+  pinL.style.cssText = 'float:left;width:120px;height:60px;';
+  const t2 = document.createTextNode('Második sor');
+  p2.append(pinL, t2);
+
+  edDom.append(p1, p2);
+  document.body.appendChild(edDom);
+
+  stack.getBoundingClientRect = () => rect(0, 0, 800, 1100);
+  edDom.getBoundingClientRect = () => rect(100, 50, 600, 900);
+  // p1 box starts at y=50 (paddingTop=24 -> first line at y=74..94, midpoint=84); right edge = 670 (marginRight=30)
+  p1.getBoundingClientRect = () => rect(100, 50, 570, 64);
+  pinR.getBoundingClientRect = () => rect(510, 74, 160, 60); // 670 - 510 = 160px right wrap
+  // p2 box starts at y=160, left=140 (marginLeft=40), pinL at 140..260 (120px left wrap)
+  p2.getBoundingClientRect = () => rect(140, 160, 560, 20);
+  pinL.getBoundingClientRect = () => rect(140, 160, 120, 60);
+
+  const origSelect = Range.prototype.selectNode;
+  const origRects = Range.prototype.getClientRects;
+  const origSetStart = Range.prototype.setStart;
+  const origSetEnd = Range.prototype.setEnd;
+  const origBCR = Range.prototype.getBoundingClientRect;
+  let lastNode = null;
+  Range.prototype.selectNode = function (n) { lastNode = n; };
+  Range.prototype.getClientRects = () => {
+    if (lastNode === t1) return [rect(100, 74, 240, 20)];
+    if (lastNode === t2) return [rect(260, 160, 180, 20)];
+    return [];
+  };
+  Range.prototype.setStart = function (n, o) { lastNode = n; this._off = o; };
+  Range.prototype.setEnd = function () {};
+  Range.prototype.getBoundingClientRect = function () {
+    if (lastNode === t1) return rect(140 + (this._off || 0) * 6, 74, 5, 20);
+    if (lastNode === t2) return rect(280 + (this._off || 0) * 6, 160, 5, 20);
+    return rect(0, 0, 0, 0);
+  };
+
+  try {
+    // firstLineBox skips .pin-sp and returns t1's actual first line rect (y=74, h=20)
+    const fl1 = firstLineBox(p1);
+    assert.equal(fl1.top, 74, 'firstLineBox measures first content line below paddingTop and skips .pin-sp');
+
+    const styles = { p: { size: 12, line: 1.25, letter: 0, spaceBefore: 0, spaceAfter: 0, indentLeft: 0, indentRight: 0, firstLine: 0 } };
+    drawMarks(layer, edDom, stack, 1, styles, f => f, false, { text: true, para: true, math: false }, new Set([p1]));
+
+    // 1. .mk-devs vertically aligned to first line midpoint (74 + 10 = 84), NOT br.top + 1 (51)!
+    const devs = layer.querySelector('.mk-devs');
+    assert.ok(devs, '.mk-devs rendered');
+    assert.equal(parseFloat(devs.style.top), 84, '.mk-devs top aligned to first-line midpoint (84), not br.top (50)');
+    // 2. .mk-devs pushed inward by right wrap (br.right=670 - wrapR=160 + 22 = 532)
+    assert.equal(parseFloat(devs.style.left), 532, '.mk-devs pushed inward by 160px right wrap');
+
+    // 3. .mk-ind.rgt also pushed inward by right wrap (670 - 160 = 510)
+    const rgt = layer.querySelector('.mk-ind.rgt');
+    assert.ok(rgt, '.mk-ind.rgt rendered');
+    assert.equal(parseFloat(rgt.style.left), 510, '.mk-ind.rgt pushed inward by 160px right wrap');
+    assert.equal(parseFloat(rgt.style.top), 84, '.mk-ind.rgt aligned to first line midpoint');
+
+    // 4. .mk-ind.lft pushed inward by left wrap (br.left=140 - ml=40 + wrapL=120 = 220)
+    const lft = layer.querySelector('.mk-ind.lft');
+    assert.ok(lft, '.mk-ind.lft rendered');
+    assert.equal(parseFloat(lft.style.left), 220, '.mk-ind.lft pushed inward by 120px left wrap');
+
+    // 5. Incremental updateBlockMarks updates only p1 when p1 text changes without height shift
+    const beforeSp = layer.querySelectorAll('.mk-sp').length; // 2 in p1 + 1 in p2 = 3
+    assert.equal(beforeSp, 3);
+    t1.data = 'Első sor új szöveg'; // now 3 spaces in p1
+    const res1 = updateBlockMarks(layer, p1, edDom, stack, 1, styles, f => f, false, { text: true, para: true, math: false }, true);
+    assert.deepEqual(res1, { updated: true, layoutShifted: false }, 'in-line edit updates incrementally with layoutShifted=false');
+    assert.equal(layer.querySelectorAll('.mk-sp').length, 4, 'new space dot rendered immediately in p1 while keeping p2 intact');
+
+    // 6. When p1 height changes, updateBlockMarks still updates p1 immediately and reports layoutShifted=true
+    p1.getBoundingClientRect = () => rect(100, 50, 570, 84);
+    const res2 = updateBlockMarks(layer, p1, edDom, stack, 1, styles, f => f, false, { text: true, para: true, math: false }, true);
+    assert.deepEqual(res2, { updated: true, layoutShifted: true }, 'height change reports layoutShifted=true for deferred full sync');
+  } finally {
+    Range.prototype.selectNode = origSelect;
+    Range.prototype.getClientRects = origRects;
+    Range.prototype.setStart = origSetStart;
+    Range.prototype.setEnd = origSetEnd;
+    Range.prototype.getBoundingClientRect = origBCR;
+    edDom.remove();
   }
 });

@@ -22,7 +22,7 @@ import { renderSheets, sheetHTML, esc, setHfHTML, setFirstPage } from './pages.j
 import { FontOverrides, invalidateListGaps } from './editor/extensions.js';
 import { ParaFormat, KvBulletList, KvOrderedList, ListMarkers, KvTable, KvTableRow, KvTableCell, KvTableHeader, PageBreak, MathNode, KvImage, LineShade, tableContext, ListHang, LetterSpacing, TextCase, Pins, ActiveTable, CommentMark, ListJoin, setPinSpacers, setPinTop, setDocMathFont, lookOf, lookAtDom, marksAt, TabNode, listDefaults, ListItemAttrs, changeListLevel, HunTyping, Hyphens, hyphenKey, ListGapFit } from './editor/extensions.js';
 import { setStyleTabs } from './tabs.js';
-import { drawMarks, setCellFilter } from './marks.js';
+import { drawMarks, updateBlockMarks, firstLineBox, setCellFilter } from './marks.js';
 import { spellPlugin, setSpellEnabled, suggestions, addToDictionary, ignoreWord, hideSpell, showSpell, getUserWords, addUserWord, removeUserWord, resetIgnored, onSpellError } from './spell.js';
 import { Pagination } from './editor/pagination.js';
 import { buildPDF } from './pdf.js';

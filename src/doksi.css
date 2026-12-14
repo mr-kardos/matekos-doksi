@@ -345,7 +345,7 @@ span.tab[data-leader="line"]{ height:0; vertical-align:.2em; border-bottom:.8px 
 #popTabs .tabadd input{ width:60px; height:28px; border:1px solid var(--line); border-radius:6px; background:var(--chrome-2); color:var(--ink); padding:0 6px; }
 #popTabs .tabadd select{ height:28px; border:1px solid var(--line); border-radius:6px; background:var(--chrome-2); color:var(--ink); }
 /* formatting marks: above everything, never clickable, never printed */
-#marksLayer{ position:absolute; left:0; top:0; z-index:9; pointer-events:none; color:#16a34a; font:600 11px/1 var(--ui); }
+#marksLayer{ position:absolute; left:0; top:0; width:0; height:0; z-index:9; pointer-events:none; contain:layout style; color:#16a34a; font:600 11px/1 var(--ui); }
 #marksLayer span{ position:absolute; pointer-events:none; white-space:nowrap; }
 #marksLayer .mk-sp,#marksLayer .mk-nb{ transform:translate(-50%,-50%); font-size:14px; }
 #marksLayer .mk-par,#marksLayer .mk-br{ transform:translateY(-50%); font-size:13px; }
@@ -354,10 +354,11 @@ span.tab[data-leader="line"]{ height:0; vertical-align:.2em; border-bottom:.8px 
 #marksLayer .mk-ind{ height:0; border-top:1.2px dashed #16a34a; }
 #marksLayer .mk-ind::after{ content:''; position:absolute; right:-1px; top:-4px; height:7px; border-right:1.5px solid #16a34a; }
 #marksLayer .mk-ind i{ position:absolute; left:50%; top:-12px; transform:translateX(-50%); font:600 9px/1 var(--ui); font-style:normal; background:rgba(255,255,255,.85); padding:0 2px; border-radius:2px; }
-/* presets: red box at the top of the template panel (Matekos Prezi) */
-.presetbox{ margin:10px 12px 4px; border:2px solid var(--accent); border-radius:12px; background:var(--accent-soft); padding:12px !important; }
-.pbhead{ display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:10px; }
-.pbhead b{ color:var(--accent); font-size:14px; } .pbhead span{ font-size:12px; color:var(--ink-2); }
+/* presets: red box at the top of the template panel (Matekos Prezi), collapsible like other .psec sections */
+#props .psec.presetbox{ margin:10px 12px 6px; border:2px solid var(--accent); border-radius:12px; background:var(--accent-soft); padding:0; overflow:hidden; }
+#props .psec.presetbox .psec-h{ padding:10px 12px; color:var(--accent); font-size:14px; }
+#props .psec.presetbox .psec-h:hover{ background:rgba(218,41,28,.10); }
+#props .psec.presetbox .psec-b{ padding:0 12px 12px; }
 .pbgrid{ display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .pbcard{ display:flex; flex-direction:column; align-items:stretch; gap:6px; padding:8px; border:1px solid var(--line); border-radius:9px; background:var(--chrome-2); color:var(--ink); cursor:pointer; font:600 12.5px var(--ui); text-align:left; }
 .pbcard:hover{ border-color:var(--accent); }
@@ -624,7 +625,8 @@ body.painting .ProseMirror{ cursor:copy; }
 span.tab.wrapped{ display:inline; width:auto !important; }
 span.tab .tab-sp{ display:inline-block; height:1px; }
 
-#marksLayer .mk-devs{ display:flex; gap:4px; white-space:nowrap; text-shadow:none; }
+#marksLayer .mk-b,#marksLayer .mk-tbl{ position:absolute; left:0; top:0; width:0; height:0; contain:layout style; }
+#marksLayer .mk-devs{ display:flex; gap:4px; white-space:nowrap; text-shadow:none; transform:translateY(-50%); }
 #marksLayer .mk-devs .mk-dev{ position:static; }
 #marksLayer .mk-same{ position:static; font:700 10px/1 var(--ui); background:#fff; color:#00b140; border:1px solid #00b140; padding:1px 4px; border-radius:3px; }
 #marksLayer .mk-devs.mk-sel .mk-same{ background:#00b140; color:#fff; }
@@ -683,7 +685,7 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 #props .rvu{ width:18px; margin-left:4px; font:12px var(--ui); color:var(--ink-2); }
 #props .fld .rvrow input.rvnum{ width:62px; flex:none; }
 .wmop .rvrow input[type=range]{ width:auto !important; flex:1; }
-#marksLayer .mk-devs.incell{ transform:translateX(-100%); opacity:.92; }
+#marksLayer .mk-devs.incell{ transform:translate(-100%,-50%); opacity:.92; }
 
 /* the picture row's sliders in the app's red */
 #imgBar input[type=range]{ width:77px; accent-color:var(--accent); }

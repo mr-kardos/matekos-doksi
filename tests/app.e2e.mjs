@@ -223,7 +223,7 @@ test('narrow window: every top-bar button stays on screen', async () => {
   noErrors('narrow window');
 });
 
-test('fresh first launch stays clean (!dirty), Home has #homeDocx, File has #fHome and #fOpen, #homeNew opens without confirm', async () => {
+test('fresh first launch stays clean (!dirty), Home has #homeDocx, File has #fOpen and no #fHome, #homeNew opens without confirm', async () => {
   const { ctx, dir } = await launchCtx();
   const p = ctx.pages()[0] || await ctx.newPage();
   const errs = [];
@@ -242,7 +242,7 @@ test('fresh first launch stays clean (!dirty), Home has #homeDocx, File has #fHo
     assert.ok(await p.evaluate(() => document.querySelector('#home').hidden), 'Home screen closed after #homeNew');
     await p.click('#bFile');
     await p.waitForTimeout(150);
-    assert.ok(await p.isVisible('#fHome'), 'File menu has Kezdőképernyő (#fHome)');
+    assert.equal(await p.locator('#fHome').count(), 0, 'File menu does not have Kezdőképernyő (#fHome)');
     assert.ok(await p.isVisible('#fOpen'), 'File menu has Megnyitás (#fOpen)');
     assert.deepEqual(errs, [], 'fresh launch console/network/page errors');
   } finally {
@@ -459,11 +459,26 @@ test('comments: edit comment, delete single reply, orphan badge and cleanup', as
   noErrors('comments edit/reply/orphan');
 });
 
-test('template panel: #tplToFile reads "Sablon létrehozása" and Feladatsor preset applies cleanly', async () => {
+test('template panel: collapsible red #presetBox, #tplToFile reads "Sablon létrehozása", and Feladatsor preset applies cleanly', async () => {
   await page.evaluate(() => {
     if (document.querySelector('#main').classList.contains('noprops')) document.querySelector('#bTpl').click();
   });
   await page.waitForTimeout(200);
+  // Collapse & expand #presetBox and verify red border stays intact both ways
+  await click('#presetBox [data-sec-toggle="presets"]');
+  await page.waitForTimeout(100);
+  const collapsed = await page.evaluate(() => {
+    const box = document.querySelector('#presetBox');
+    const body = document.querySelector('#presetBody');
+    const cs = getComputedStyle(box);
+    return { closed: box.classList.contains('closed'), bodyHidden: getComputedStyle(body).display === 'none', bw: parseFloat(cs.borderTopWidth), bc: cs.borderTopColor };
+  });
+  assert.equal(collapsed.closed, true, '#presetBox collapses');
+  assert.equal(collapsed.bodyHidden, true, '#presetBody hidden when collapsed');
+  assert.ok(collapsed.bw >= 2, 'red border preserved when collapsed');
+  await click('#presetBox [data-sec-toggle="presets"]');
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => document.querySelector('#presetBox').classList.contains('closed')), false, '#presetBox expands back');
   assert.equal((await page.textContent('#tplToFile')).trim(), 'Sablon létrehozása');
   await click('#presetBox [data-preset="feladatsor"]');
   assert.ok(await shown('#cfm'), 'preset confirmation dialog shown');
@@ -488,9 +503,7 @@ test('desktop-only Hungarian message on browser Save and Home live draft refresh
   assert.ok(!/Cannot read properties|invoke/i.test(msg), 'no raw JS error in message: ' + msg);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(150);
-  await click('#bFile');
-  assert.ok(await shown('#popFile'), 'File menu opened');
-  await click('#fHome');
+  await page.evaluate(() => window.mdoksi.showHome(true));
   assert.ok(await shown('#home'), 'Home screen reopened');
   assert.ok(await visible('#homeDocx'), '#homeDocx visible on Home');
   assert.ok(await visible('#homeResume'), '#homeResume visible after returning to Home');
@@ -550,27 +563,60 @@ test('v1.4.2 fixes: space caret stability, red picture anchor, and paragraph han
   assert.ok(Math.abs(mathSp.top2 - mathSp.top1) < 1.5, `math space caret top aligned (${mathSp.top1} vs ${mathSp.top2})`);
   assert.ok(Math.abs(mathSp.h2 - mathSp.h1) < 1.5, `math space caret height aligned (${mathSp.h1} vs ${mathSp.h2})`);
 
-  // 2. Picture anchor icon is red
+  // 2. Picture anchor icon is red, vertically aligned to first line, and NOT shifted by Lektor marks
   const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   await page.evaluate(src => {
     window.mdoksi.editor.commands.setContent({
       type: 'doc',
       content: [{
         type: 'paragraph',
+        attrs: { spaceBefore: 18, indentLeft: 0.8 },
         content: [
-          { type: 'image', attrs: { src, width: 100, wrap: 'wl', pin: true, rel: true, pg: 0, px: 0, py: 0 } },
-          { type: 'text', text: 'Horgonyzott kép bekezdés' }
+          { type: 'image', attrs: { src, width: 100, wrap: 'wl', pin: true, rel: true, pg: 0, px: 470, py: 0 } },
+          { type: 'text', text: 'Horgonyzott kép bekezdés jobb oldali képpel és térközzel előtte.' }
         ]
       }]
     });
     window.mdoksi.editor.commands.focus('end');
   }, PNG);
-  await page.waitForTimeout(400);
-  const anchorColor = await page.evaluate(() => {
+  await page.waitForTimeout(500);
+  const anchorWithMarks = await page.evaluate(() => {
     const a = document.querySelector('#picAnchors .pic-anchor');
-    return a ? getComputedStyle(a).color : null;
+    const devs = document.querySelector('#marksLayer .mk-devs');
+    const p = window.mdoksi.editor.view.dom.querySelector('p');
+    const rg = document.createRange();
+    for (let ch = p.firstChild; ch; ch = ch.nextSibling) {
+      if (ch.nodeType === 3) { rg.selectNode(ch); break; }
+    }
+    const fl = rg.getClientRects()[0];
+    const ar = a ? a.getBoundingClientRect() : null;
+    const dr = devs ? devs.getBoundingClientRect() : null;
+    const pr = p.getBoundingClientRect();
+    return {
+      color: a ? getComputedStyle(a).color : null,
+      anchorX: a ? parseFloat(a.style.left) : null,
+      anchorMidY: ar ? ar.top + ar.height / 2 : null,
+      devsMidY: dr ? dr.top + dr.height / 2 : null,
+      devsLeft: dr ? dr.left : null,
+      paraRight: pr.right,
+      firstLineMidY: fl ? fl.top + fl.height / 2 : null
+    };
   });
-  assert.equal(anchorColor, 'rgb(218, 41, 28)', 'picture anchor icon must be Matekos red');
+  assert.equal(anchorWithMarks.color, 'rgb(218, 41, 28)', 'picture anchor icon must be Matekos red');
+  assert.ok(Math.abs(anchorWithMarks.anchorMidY - anchorWithMarks.firstLineMidY) < 3, `picture anchor vertically centered on first line (${anchorWithMarks.anchorMidY} vs ${anchorWithMarks.firstLineMidY})`);
+  assert.ok(Math.abs(anchorWithMarks.devsMidY - anchorWithMarks.firstLineMidY) < 3, `right-side Lektor label vertically centered on first line (${anchorWithMarks.devsMidY} vs ${anchorWithMarks.firstLineMidY})`);
+  assert.ok(anchorWithMarks.devsLeft < anchorWithMarks.paraRight, `right-side Lektor label pushed inward beside right-wrapped image (${anchorWithMarks.devsLeft} < ${anchorWithMarks.paraRight})`);
+  // Toggle Lektor mode OFF and verify picture anchor X does NOT move
+  await page.evaluate(() => document.querySelector('[data-cmd="marks"]').click());
+  await page.waitForTimeout(200);
+  const anchorWithoutMarksX = await page.evaluate(() => {
+    const a = document.querySelector('#picAnchors .pic-anchor');
+    return a ? parseFloat(a.style.left) : null;
+  });
+  assert.equal(anchorWithMarks.anchorX, anchorWithoutMarksX, 'picture anchor X must NOT shift when Lektor marks are active');
+  // Re-enable Lektor mode for remaining checks
+  await page.evaluate(() => document.querySelector('[data-cmd="marks"]').click());
+  await page.waitForTimeout(250);
 
   // 3. Paragraph hanging indent without automatic leftIndent + Lektor mode indicators
   await page.evaluate(() => {
