@@ -431,6 +431,7 @@ test('mathEditor tracks TeX edit source verbatim, resolves Windows font glob, an
   openMathEditor({ tex: `${B}frac{1}{2}`, editing: true, wrap: false, onApply: (t, w) => { applied = { t, w }; } });
   assert.equal(isMathEditorOpen(), true);
   const dlg = document.getElementById('mathDlg');
+  assert.equal(dlg.querySelector('#mdFwrap').style.height, '', 'no inline height lock on #mdFwrap without saved custom height');
   const texBox = dlg.querySelector('#mdTex');
   const mf = dlg.querySelector('#mdField');
   const okBtn = dlg.querySelector('#mdOk');

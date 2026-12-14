@@ -377,9 +377,9 @@ function build() {
     setTimeout(() => { if (!mf.hasFocus || !mf.hasFocus()) mf.focus(); }, 0);
   });
   const setFH = h => { h = Math.max(56, Math.min(360, h)); fw.style.height = h + 'px'; fitField(); return h; };
-  let savedH = 84;
-  try { savedH = +localStorage.getItem('matekosdoksi.mdField') || 84; } catch (_) { /* storage blocked */ }
-  setFH(savedH);
+  let savedH = 0;
+  try { savedH = +localStorage.getItem('matekosdoksi.mdField') || 0; } catch (_) { /* storage blocked */ }
+  if (savedH) setFH(savedH);
   grip.addEventListener('pointerdown', e => {
     e.preventDefault(); grip.setPointerCapture(e.pointerId); const y0 = e.clientY, h0 = fw.getBoundingClientRect().height;
     const mv = ev => setFH(h0 + ev.clientY - y0);
