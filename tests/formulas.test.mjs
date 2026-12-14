@@ -24,7 +24,7 @@ const server = await createServer({
   }]
 });
 after(() => server.close());
-const { hunTexError, autoFences, adjustTallSvgs, balanceOperatorBreaks, freezeBreakSpaces, primesTeX, boldCells, hun, nextRowTeX, topLevelEq } = await server.ssrLoadModule('/src/math.js');
+const { hunTexError, autoFences, adjustTallSvgs, balanceOperatorBreaks, freezeBreakSpaces, primesTeX, boldCells, hun, nextRowTeX, topLevelEq, mjConfig, fixFontGlyphs } = await server.ssrLoadModule('/src/math.js');
 const { cleanPastedHTML, joinPastedTeX, mathmlToTeX, wordEquationToTeX } = await server.ssrLoadModule('/src/paste.js');
 const X = await server.ssrLoadModule('/src/editor/extensions.js');
 const { restartPos } = await server.ssrLoadModule('/src/editor/pagination.js');
@@ -247,6 +247,9 @@ test('balanceOperatorBreaks splits leading infix operators so justified spacing 
   assert.equal(host.children[6].getAttribute('viewBox'), '0 -700 778.2 900');
   assert.equal(host.children[8].getAttribute('viewBox'), '0 -700 544 900');
   assert.equal(host.children[8].querySelector('[data-mml-node="mi"]').getAttribute('transform'), 'translate(0, 0)');
+  // size="0" break space is frozen to non-justifiable ZWSP so justified text never stretches a 0-width break
+  assert.equal(host.children[9].textContent, '\u200B');
+  assert.equal(host.children[9].getAttribute('style'), 'letter-spacing:0;');
 
   // freezeBreakSpaces replaces justifiable ASCII spaces with non-justifiable ZWSP + fixed padding
   const host2 = document.createElement('mjx-container');
@@ -454,4 +457,59 @@ test('mathEditor tracks TeX edit source verbatim, resolves Windows font glob, an
   applyMathEditor();
   assert.deepEqual(applied, { t: `${B}frac{1}{2 + y}`, w: false }, 'apply submits raw #mdTex verbatim in TeX mode');
   assert.equal(isMathEditorOpen(), false);
+});
+
+test('MathJax 4 \\degree macro prevents spurious <mjx-break> before ° and balances justified spacing', async () => {
+  const { createRequire } = await import('node:module');
+  const req = createRequire(import.meta.url);
+  const cfg = mjConfig('bonum', '', () => {});
+  const savedWin = globalThis.window;
+  delete globalThis.window;
+  try {
+    const MathJax = req('mathjax');
+    await MathJax.init({
+      loader: { load: ['input/tex', 'output/svg'], require: file => req(req.resolve(file, { paths: [process.cwd()] })) },
+      output: { font: 'mathjax-bonum', linebreaks: { inline: true } },
+      svg: { fontCache: 'none' },
+      tex: cfg.tex
+    });
+    fixFontGlyphs(MathJax.startup.output.font);
+    const render = async tex => {
+      const node = await MathJax.tex2svgPromise(hun(primesTeX(tex), false, false), { display: false });
+      const html = MathJax.startup.adaptor.outerHTML(node);
+      assert.equal(/merror|mjx-error/.test(html), false, `${tex} renders without TeX error`);
+      const host = document.createElement('div');
+      host.innerHTML = html;
+      const mjx = host.firstElementChild;
+      balanceOperatorBreaks(mjx);
+      return mjx;
+    };
+    // Single-term degree expressions must remain a single tight SVG with zero <mjx-break>
+    for (const tex of ['30^\\circ', '30\\degree', '\\sin 30^\\circ', '30\\degree\\text{-os}', '(30^\\circ)', '20°C']) {
+      const mjx = await render(tex);
+      assert.equal(mjx.querySelectorAll('svg').length, 1, `${tex} stays a single SVG`);
+      assert.equal(mjx.querySelectorAll('mjx-break').length, 0, `${tex} has no <mjx-break> before degree`);
+    }
+    // Bold \degree keeps thickened bold 0xB0 glyph without injecting <mjx-break>
+    const boldNode = await MathJax.tex2svgPromise(hun(primesTeX('30^\\circ'), false, true), { display: false });
+    const boldHtml = MathJax.startup.adaptor.outerHTML(boldNode);
+    assert.equal(/merror|mjx-error/.test(boldHtml), false, 'bold 30^\\circ renders without TeX error');
+    assert.equal((boldHtml.match(/<mjx-break/g) || []).length, 0, 'bold 30^\\circ has no <mjx-break>');
+    assert.ok(boldHtml.includes(MathJax.startup.output.font.variant.bold.chars[0xB0][3].p), 'bold 30^\\circ uses thickened bold 0xB0 glyph');
+
+    // Compound equation: balanced breaks on BOTH sides of + and =, zero breaks before °
+    const sum = await render('30^\\circ + 60^\\circ = 90^\\circ');
+    const seq = [...sum.children].map(el => el.tagName.toLowerCase() + (el.getAttribute('size') != null ? ':' + el.getAttribute('size') : ''));
+    assert.deepEqual(seq, [
+      'svg', 'mjx-break:3', 'svg', 'mjx-break:3',
+      'svg', 'mjx-break:4', 'svg', 'mjx-break:4', 'svg'
+    ], '30° + 60° = 90° has symmetric breaks around + and = and none before °');
+
+    // 20\,\degree\text{C}: zero-width break before \, is frozen to non-justifiable ZWSP
+    const degC = await render('20\\,\\degree\\text{C}');
+    const zeroBrks = [...degC.querySelectorAll('mjx-break[size="0"]')];
+    assert.ok(zeroBrks.every(b => b.textContent === '\u200B'), 'size="0" breaks before \\, are frozen to ZWSP');
+  } finally {
+    globalThis.window = savedWin;
+  }
 });

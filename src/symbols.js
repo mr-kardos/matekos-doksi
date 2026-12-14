@@ -27,7 +27,7 @@ function glyphPath(p, k, dy = 0, dx = 0) {
   const path = new Path(), tok = ('M' + p).match(/[MLC]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
   let cmd = 'M', nums = [], open = false;
   const flush = () => {
-    const n = nums.map((v, i) => v * k + (i % 2 ? dy : dx));
+    const n = nums.map((v, i) => Math.round(v * k + (i % 2 ? dy : dx)));
     if (cmd === 'M' && n.length >= 2) { if (open) path.close(); path.moveTo(n[0], n[1]); open = true; }
     else if (cmd === 'L' && n.length >= 2) path.lineTo(n[0], n[1]);
     else if (cmd === 'C' && n.length >= 6) path.curveTo(n[0], n[1], n[2], n[3], n[4], n[5]);
@@ -42,16 +42,21 @@ function glyphPath(p, k, dy = 0, dx = 0) {
   return path;
 }
 /** chars: MathJax variant chars {cp: [h, d, w, {p}]} -> an opentype font of the signs (null: none found).
- *  sup: how high a superscript stands (em) – the degree sign is drawn as the formulas write it, ^{\circ}: a small ring
- *  (the ∘ at superscript size) at the height of an exponent, with a little room after it. */
-function makeFont(chars, fallback, k, sup = 0.36, shapes = {}) {
+ *  sup: how high a superscript stands (em) – primes are drawn at superscript size/height; the degree sign (° ˚ º)
+ *  uses the math font's own 0xB0 glyph (already balanced and bold-thickened by fixFontGlyphs in src/math.js). */
+export function makeFont(chars, fallback, k, sup = 0.36, shapes = {}) {
+  const mkGlyph = (name, unicode, advanceWidth, path) => {
+    const g = new Glyph({ name, unicode, advanceWidth, path });
+    if (path.commands.length) g.leftSideBearing = Math.round(path.getBoundingBox().x1);
+    return g;
+  };
   const glyphs = [new Glyph({ name: '.notdef', unicode: 0, advanceWidth: 500, path: new Path() })];
   for (const cp of CPS) {
-    // degree and primes as the formulas write them (x^{\circ}, x', x''): the glyph at superscript size, at the height
+    // primes as the formulas write them (x', x'', x'''): the glyph at superscript size, at the height
     // of an exponent, with the little room TeX leaves after a superscript
     const sh = shapes[cp];
     if (sh && sh.p) {                // exactly as the formulas draw it after a digit (read from MathJax's own drawing)
-      glyphs.push(new Glyph({ name: 'sup' + cp.toString(16), unicode: cp, advanceWidth: Math.round(sh.adv * k), path: glyphPath(sh.p, sh.s * k, sh.dy * k, sh.dx * k) }));
+      glyphs.push(mkGlyph('sup' + cp.toString(16), cp, Math.round(sh.adv * k), glyphPath(sh.p, sh.s * k, sh.dy * k, sh.dx * k)));
       continue;
     }
     const SUP = { 0x2032: 0x2032, 0x2033: 0x2033, 0x2034: 0x2034 };
@@ -59,14 +64,14 @@ function makeFont(chars, fallback, k, sup = 0.36, shapes = {}) {
       const src = SUP[cp], c = (chars[src] && chars[src][3] && chars[src][3].p) ? chars[src] : fallback[src];
       if (c && c[3] && c[3].p) {
         const s = 0.707 * k;
-        glyphs.push(new Glyph({ name: 'sup' + cp.toString(16), unicode: cp, advanceWidth: Math.round((c[2] * 0.707 + 0.05) * 1000 * k), path: glyphPath(c[3].p, s, sup * 1000 * k) }));
+        glyphs.push(mkGlyph('sup' + cp.toString(16), cp, Math.round((c[2] * 0.707 + 0.05) * 1000 * k), glyphPath(c[3].p, s, sup * 1000 * k)));
         continue;
       }
     }
     const srcCp = (cp === 0x02DA || cp === 0x00BA) ? 0xB0 : cp;
     const d = (chars[srcCp] && chars[srcCp][3] && chars[srcCp][3].p) ? chars[srcCp] : fallback[srcCp];
     if (!d || !d[3] || !d[3].p) continue;
-    glyphs.push(new Glyph({ name: 'u' + cp.toString(16), unicode: cp, advanceWidth: Math.round(d[2] * 1000 * k), path: glyphPath(d[3].p, k) }));
+    glyphs.push(mkGlyph('u' + cp.toString(16), cp, Math.round(d[2] * 1000 * k), glyphPath(d[3].p, k)));
   }
   if (glyphs.length < 2) return null;
   // small line metrics: the signs never make a line taller than the text font does

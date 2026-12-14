@@ -11,6 +11,8 @@ test('\\degree, upper-index \\circ, degree glyphs, and primes normalize cleanly'
   assert.equal(primesTeX(String.raw`x^2\degree`), String.raw`x^2\degree`);
   assert.equal(primesTeX(String.raw`90^{\circ} + 45^\circ + 30{}^{\circ}`), String.raw`90\degree + 45\degree + 30\degree`);
   assert.equal(primesTeX('90° + 45˚ + 30º'), String.raw`90\degree + 45\degree + 30\degree`);
+  assert.equal(primesTeX('20°C + 20 °C'), String.raw`20\degree C + 20 \degree C`);
+  assert.equal(primesTeX(String.raw`20^{\circ}C`), String.raw`20\degree C`);
   assert.equal(primesTeX(String.raw`\text{90° és 45˚}`), String.raw`\text{90° és 45°}`);
   assert.equal(primesTeX(String.raw`f \circ g`), String.raw`f \circ g`);
 });
@@ -35,7 +37,7 @@ test('primes that are already right, other commands and primes inside a superscr
   for (const t of ["f'(x)", String.raw`x^{\prime 2}`, String.raw`\primes`, String.raw`60\degree`, String.raw`\degrees`]) assert.equal(primesTeX(t), t);
 });
 
-const { boldText, hun, fixFontGlyphs, shiftGlyphY, thickenRingGlyph } = await import('../src/math.js');
+const { boldText, hun, fixFontGlyphs, shiftGlyphY, thickenRingGlyph, balanceGlyphSidebearings } = await import('../src/math.js');
 test('boldText and hun make \\text bold inside bold formulas', () => {
   assert.equal(boldText(String.raw`x = 1 \text{ ha } y > 0`), String.raw`x = 1 \textbf{ ha } y > 0`);
   assert.equal(boldText(String.raw`a \\text{kept}`), String.raw`a \\text{kept}`);
@@ -66,6 +68,44 @@ test('fixFontGlyphs synthesizes bold degree ring and vertically aligns brackets 
   const crossZero = shiftGlyphY([0.694, 0.02, 0.459, { p: '379-20L215 225' }], 0.05);
   assert.equal(crossZero[3].p, '379 30L215 275', 'negative Y crossing zero inserts space separator');
   assert.ok(thickenRingGlyph([0.686, -0.38, 0.4, { p: degPath }])[2] > 0.4);
+});
+
+test('balanceGlyphSidebearings and fixFontGlyphs equalize asymmetric degree sidebearings (e.g. Fira 0xB0)', () => {
+  const bboxX = p => {
+    const nums = (p.match(/-?\d*\.?\d+/g) || []).map(Number);
+    let minX = Infinity, maxX = -Infinity;
+    for (let i = 0; i + 1 < nums.length; i += 2) { if (nums[i] < minX) minX = nums[i]; if (nums[i] > maxX) maxX = nums[i]; }
+    return [minX, maxX];
+  };
+  // Already-symmetric glyph (Bonum: LSB=50, RSB=50) stays untouched
+  const sym = [0.686, -0.38, 0.4, { p: '50 533L350 533L200 686' }];
+  assert.equal(balanceGlyphSidebearings(sym), sym);
+
+  // Right-heavy asymmetric glyph (Fira normal: adv=523, x=[55..383], LSB=55, RSB=140)
+  const firaNorm = [0.701, -0.381, 0.523, { p: '55 541L383 541L219 701M105 541L333 541' }];
+  const firaBold = [0.71, -0.369, 0.521, { p: '39 540L396 540L218 710M100 540L335 540' }];
+  const fakeFira = {
+    variant: {
+      normal: { chars: { 0x48: [0.68, 0, 0.7, { p: '0 0L0 680' }], 0xB0: firaNorm } },
+      bold: { chars: { 0xB0: firaBold } }
+    }
+  };
+  fixFontGlyphs(fakeFira);
+  const nOut = fakeFira.variant.normal.chars[0xB0];
+  const [nMin, nMax] = bboxX(nOut[3].p);
+  assert.equal(nMin, Math.round(nOut[2] * 1000) - nMax, 'normal Fira 0xB0 has equal left and right sidebearings');
+  assert.equal(nOut[2], 0.438, 'normal Fira 0xB0 trims excess right sidebearing');
+
+  const bOut = fakeFira.variant.bold.chars[0xB0];
+  const [bMin, bMax] = bboxX(bOut[3].p);
+  assert.equal(bMin, Math.round(bOut[2] * 1000) - bMax, 'bold Fira 0xB0 has equal left and right sidebearings');
+  assert.equal(bOut[2], 0.437, 'bold Fira 0xB0 trims excess right sidebearing');
+
+  // Left-heavy asymmetric glyph (LSB=150, RSB=50) shifts left to LSB=50, RSB=50
+  const leftHeavy = balanceGlyphSidebearings([0.686, -0.38, 0.5, { p: '150 533L450 533L300 686' }]);
+  const [lMin, lMax] = bboxX(leftHeavy[3].p);
+  assert.equal(lMin, 50);
+  assert.equal(Math.round(leftHeavy[2] * 1000) - lMax, 50);
 });
 
 const { uprightGreek } = await import('../src/math.js');

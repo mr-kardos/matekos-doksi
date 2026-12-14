@@ -57,3 +57,35 @@ test('punctGlueOffsets glues .,:\'"!? after words and formulas without gluing op
   // leading punctuation or punctuation after space / opening bracket is not glued
   assert.deepEqual(glue('. "hello" ("a")'), ['"@8', '"@13']);
 });
+
+test('degree signs in prose text keep crisp spacing in 30°, 30°-os, 20 °C, 45° + 45°, and unspaced equations', () => {
+  // No spurious spaces or operator margins on degree units / Hungarian suffixes / Celsius
+  assert.deepEqual(kinds('30°'), []);
+  assert.deepEqual(margins('30°'), []);
+  assert.deepEqual(kinds('30°-os'), []);
+  assert.deepEqual(margins('30°-os'), []);
+  assert.deepEqual(kinds('20 °C'), []);
+  assert.deepEqual(margins('20 °C'), []);
+  // Symmetric TeX spacing around binary/relational operators with degree signs
+  assert.deepEqual(kinds('45° + 45°'), ['45°:bin', '45°_+:bin']);
+  assert.deepEqual(kinds('α = 90°'), ['α:rel', 'α_=:rel']);
+  assert.deepEqual(kinds('sin 30°'), ['sin:op']);
+  assert.deepEqual(margins('45°+45°=90°'), ['+@3:bin:LR', '=@7:rel:LR']);
+  assert.deepEqual(margins('45˚+45˚=90˚'), ['+@3:bin:LR', '=@7:rel:LR']);
+});
+
+test('makeFont writes accurate symmetric hmtx leftSideBearing/rightSideBearing for degree glyphs', async () => {
+  const { parse } = await import('opentype.js');
+  const { makeFont } = await import('../src/symbols.js');
+  const degPath = '350 533C350 619 286 686 203 686C118 686 50 619 50 534C50 448 116 380 200 380C284 380 350 447 350 533M293 533C293 479 252 437 200 437C149 437 106 480 106 533C106 586 148 629 202 629C252 629 293 586 293 533';
+  const chars = { 0xB0: [0.686, -0.38, 0.4, { p: degPath }] };
+  const font = makeFont(chars, chars, 0.97);
+  assert.ok(font, 'symbol font built');
+  const parsed = parse(font.toArrayBuffer());
+  for (const ch of ['°', '˚', 'º']) {
+    const g = parsed.charToGlyph(ch);
+    const m = g.getMetrics();
+    assert.ok(Math.abs(g.leftSideBearing - Math.round(m.xMin)) <= 1, `${ch} hmtx leftSideBearing matches xMin`);
+    assert.ok(Math.abs(m.leftSideBearing - m.rightSideBearing) <= 1, `${ch} has symmetric left and right sidebearings`);
+  }
+});

@@ -12,8 +12,8 @@ const GLUE_PUNCT = '.,:\'"!?’”';
 const FN = /(?<![\p{L}\d])(?:log|lg|ln|sin|cos|tg|ctg|tan|cot|exp|lim|max|min|arcsin|arccos|arctg|arcctg|sh|ch|th|cth|sgn)$/u;
 const isSp = c => c === ' ' || c === '\u00a0';
 const kindOf = c => !c ? null : REL.includes(c) ? 'rel' : BIN.includes(c) ? 'bin' : null;
-const isLeftOp = c => !!c && (/[\p{L}\d]/u.test(c) || ')]}|°′″‴%\ufffc'.includes(c));
-const isRightOp = c => !!c && (/[\p{L}\d]/u.test(c) || '([{|°\ufffc'.includes(c));
+const isLeftOp = c => !!c && (/[\p{L}\d]/u.test(c) || ')]}|°˚′″‴%\ufffc'.includes(c));
+const isRightOp = c => !!c && (/[\p{L}\d]/u.test(c) || '([{|°˚\ufffc'.includes(c));
 const isGluePrev = c => !!c && !/\s/u.test(c) && !'([{„«'.includes(c);
 // TeX's \thickmuskip (5/18 em) around relations and \medmuskip (4/18 em) around binary operators
 const OP_EM = { rel: '0.2778em', bin: '0.2222em' };

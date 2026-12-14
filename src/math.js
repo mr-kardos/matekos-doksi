@@ -9,7 +9,7 @@ export const activeMathFont = () => activeFont;
 /** key: one of the MathJax 4 math fonts (bonum, pagella, termes, schola, modern, newcm, tex, stix2, fira, dejavu, asana). */
 const LOCAL = () => new URL('mathjax/', document.baseURI).href;
 const MJ_SRC = () => LOCAL() + 'startup.js';
-function mjConfig(key, local, onReady) {
+export function mjConfig(key, local, onReady) {
   return {
     loader: {
       load: ['input/tex', 'output/svg'],
@@ -23,7 +23,7 @@ function mjConfig(key, local, onReady) {
         arctg: '\\operatorname{arc\\,tg}', arcctg: '\\operatorname{arc\\,ctg}',
         sh: '\\operatorname{sh}', ch: '\\operatorname{ch}', th: '\\operatorname{th}', cth: '\\operatorname{cth}',
         R: '\\mathbb{R}', N: '\\mathbb{N}', Z: '\\mathbb{Z}', Q: '\\mathbb{Q}',
-        degree: '\\mathord{\u00b0}'
+        degree: '{\\nobreak\\mathord{\u00b0}}'
       }
     },
     startup: { typeset: false, ready: onReady }
@@ -141,16 +141,50 @@ export function thickenRingGlyph(d) {
   return [+(h + 0.012).toFixed(3), +(dp + 0.012).toFixed(3), +(w + 0.02).toFixed(3), { ...o, p: newParts.join('M') }];
 }
 
+/** Balance asymmetric horizontal sidebearings on a MathJax SVG glyph (e.g. Fira's 0xB0 has LSB=55, RSB=140). */
+export function balanceGlyphSidebearings(d, maxDiff = 0.015) {
+  if (!d || !d[3] || !d[3].p) return d;
+  const [h, dp, w, o] = d;
+  const nums = (o.p.match(/-?\d*\.?\d+/g) || []).map(Number);
+  if (nums.length < 2) return d;
+  let minX = Infinity, maxX = -Infinity;
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    if (nums[i] < minX) minX = nums[i];
+    if (nums[i] > maxX) maxX = nums[i];
+  }
+  const adv = w * 1000, lsb = minX, rsb = adv - maxX;
+  if (Math.abs(rsb - lsb) <= maxDiff * 1000) return d;
+  const sb = Math.round(Math.max(40, Math.min(lsb, rsb)));
+  const dx = Math.round(sb - lsb);
+  const newW = +((maxX - minX + 2 * sb) / 1000).toFixed(3);
+  if (!dx) return [h, dp, newW, { ...o }];
+  let idx = 0;
+  const p = o.p.replace(/[MLC]|-?\d*\.?\d+/g, (tok, off, str) => {
+    if (tok === 'M' || tok === 'L' || tok === 'C') return tok;
+    const isX = idx++ % 2 === 0;
+    if (!isX) return tok;
+    const v = Math.round(+tok) + dx;
+    return (v >= 0 && off > 0 && /\d/.test(str[off - 1]) ? ' ' : '') + String(v);
+  });
+  return [h, dp, newW, { ...o, p }];
+}
+
 const BRACKET_CPS = [0x28, 0x29, 0x5B, 0x5D, 0x7B, 0x7D, 0x7C, 0x2016, 0x2308, 0x2309, 0x230A, 0x230B, 0x27E8, 0x27E9];
-/** Vertically align base brackets/parentheses to the text line (normal & bold) and ensure bold 0xB0 is genuinely bold. */
+/** Vertically align base brackets/parentheses to the text line (normal & bold), balance 0xB0 sidebearings, and ensure bold 0xB0 is genuinely bold. */
 export function fixFontGlyphs(font) {
   if (!font || !font.variant || font._doksiFixed) return;
   font._doksiFixed = true;
   const norm = font.variant.normal && font.variant.normal.chars;
   const bld = font.variant.bold && font.variant.bold.chars;
-  if (norm && bld && norm[0xB0] && norm[0xB0][3] && norm[0xB0][3].p) {
-    if (!bld[0xB0] || !bld[0xB0][3] || !bld[0xB0][3].p || bld[0xB0][3].p === norm[0xB0][3].p) {
-      bld[0xB0] = thickenRingGlyph(norm[0xB0]);
+  if (norm && norm[0xB0] && norm[0xB0][3] && norm[0xB0][3].p) {
+    const rawNormP = norm[0xB0][3].p;
+    norm[0xB0] = balanceGlyphSidebearings(norm[0xB0]);
+    if (bld) {
+      if (!bld[0xB0] || !bld[0xB0][3] || !bld[0xB0][3].p || bld[0xB0][3].p === rawNormP || bld[0xB0][3].p === norm[0xB0][3].p) {
+        bld[0xB0] = thickenRingGlyph(norm[0xB0]);
+      } else {
+        bld[0xB0] = balanceGlyphSidebearings(bld[0xB0]);
+      }
     }
   }
   const capH = (norm && norm[0x48] && norm[0x48][0]) || 0.68;
@@ -527,6 +561,15 @@ export function balanceOperatorBreaks(node) {
     node.insertBefore(opSvg, svg);
     node.insertBefore(afterBrk, svg);
   }
+  // Freeze zero-width break spaces (size="0", e.g. before \, in 20\,\degree\text{C} or before punctuation):
+  // keeping an ASCII space inside a 0-width <mjx-break> lets CSS text-align:justify stretch it into a visible gap.
+  for (const brk of Array.from(node.querySelectorAll('mjx-break'))) {
+    if (brk.hasAttribute('newline') || brk.hasAttribute('prebreak')) continue;
+    if (breakSpaceEm(brk) < 0.001) {
+      brk.setAttribute('style', 'letter-spacing:0;');
+      brk.textContent = '\u200B';
+    }
+  }
 }
 /** Replace justifiable ASCII spaces inside <mjx-break> with non-justifiable zero-width break opportunities + fixed width,
  *  so wrapping formulas still break across lines without stretching internal spacing in justified paragraphs. */
@@ -678,7 +721,7 @@ export const cleanTeX = t => primesTeX(String(t || '').replace(/[\u200B-\u200D\u
  *  become \degree (which renders with the font's 0xB0 degree glyph, and bold in bold formulas). */
 export function primesTeX(t) {
   let s = String(t || '')
-    .replace(/(?:\{\s*\}\s*)?\^\s*(?:\{\s*(?:\\circ(?![a-zA-Z])|\\degree(?![a-zA-Z])|[°∘˚º◦])\s*\}|\\circ(?![a-zA-Z])|\\degree(?![a-zA-Z])|[°∘˚º◦])/g, '\\degree')
+    .replace(/(?:\{\s*\}\s*)?\^\s*(?:\{\s*(?:\\circ(?![a-zA-Z])|\\degree(?![a-zA-Z])|[°∘˚º◦])\s*\}|\\circ(?![a-zA-Z])|\\degree(?![a-zA-Z])|[°∘˚º◦])/g, (m, off, str) => /[a-zA-Z]/.test(str[off + m.length] || '') ? '\\degree ' : '\\degree')
     .replace(/‴/g, "'''").replace(/″/g, "''").replace(/′/g, "'")                 // prime signs typed as characters
     .replace(/\\(triple|double)prime(?![a-zA-Z])/g, (m, k) => k === 'triple' ? "'''" : "''")
     // a superscript holding only primes is the primes themselves: x^{''} -> x'' (not primes raised twice, tiny)
@@ -697,7 +740,7 @@ export function primesTeX(t) {
           i = j; continue;
         }
       }
-      if (s[i] === '°' || s[i] === '˚' || s[i] === 'º') { out += '\\degree'; i++; continue; }
+      if (s[i] === '°' || s[i] === '˚' || s[i] === 'º') { out += /[a-zA-Z]/.test(s[i + 1] || '') ? '\\degree ' : '\\degree'; i++; continue; }
       out += s[i++];
     }
     s = out;
