@@ -91,13 +91,21 @@ body{ --lw:176px; --rw:320px; }
 #pagesNav, #props{ background:var(--chrome); overflow-y:auto; min-height:0; }
 #pagesNav{ display:flex; flex-direction:column; overflow:hidden; }
 .main > .ws{ min-width:0; }
-.panelopen{ position:absolute; right:12px; top:10px; z-index:8; display:none !important; background:var(--chrome-2); border:1px solid var(--line); box-shadow:var(--shadow); }
-.main.noprops .panelopen{ display:inline-flex !important; }
-.panelopen svg{ width:18px; height:18px; }
 /* the table toolbar floats over the workspace only (never over the side panels) */
 .ctxbar{ left:calc(min(var(--lw, 176px), 24vw) + 6px); right:calc(min(var(--rw, 320px), 40vw) + 6px); border-left:1px solid var(--line); border-right:1px solid var(--line); }
-body.noprops-on .ctxbar{ right:58px; }
-.ctxbar .ctxlabel{ margin-right:14px; }
+body.noprops-on .ctxbar{ right:0; border-right:0; }
+.ctxbar .ctxlabel{ margin-right:10px; }
+#tableBar{ flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; gap:2px; padding:4px 8px; }
+#tableBar > *{ flex:none; }
+#tableBar .ctxlabel{ margin-right:6px; font-weight:600; }
+#tableBar .ctxsep{ margin:0 3px; height:18px; }
+#tableBar .tb{ min-width:28px; height:28px; padding:0 5px; }
+#tableBar .tb.wide{ padding:0 6px; }
+#tableBar .tsz{ gap:2px; padding:0 2px; }
+#tableBar .tsz input{ width:44px; height:26px; padding:0 4px; font-size:12.5px; }
+@media (max-width:1380px){
+  #tableBar .ctxlabel, #tableBar .tszl{ display:none; }
+}
 
 /* page list (left) */
 .plist{ flex:1; min-height:0; overflow-y:auto; padding:12px 10px 16px 6px; }
@@ -155,6 +163,7 @@ body.noprops-on .ctxbar{ right:58px; }
 .home-ver{ font-weight:600; letter-spacing:.04em; color:var(--ink-2); }
 .hico svg{ width:38px; height:38px; }
 .cfm{ position:fixed; inset:0; z-index:99; background:rgba(15,20,26,.35); display:grid; place-items:center; }
+#cfm{ z-index:105; }
 .cfm-card{ background:var(--chrome-2); color:var(--ink); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); padding:18px 20px 14px; width:min(440px, calc(100vw - 32px)); }
 .cfm-card p{ margin:0 0 16px; font-size:14.5px; line-height:1.45; }
 .cfm-btns{ display:flex; justify-content:flex-end; gap:8px; }
@@ -201,9 +210,9 @@ body.noprops-on .ctxbar{ right:58px; }
 .md-nw{ left:0; top:0; cursor:nwse-resize; } .md-ne{ right:0; top:0; cursor:nesw-resize; }
 .md-sw{ left:0; bottom:0; cursor:nesw-resize; } .md-se{ right:0; bottom:0; cursor:nwse-resize; }
 .md-se::after{ content:''; position:absolute; right:3px; bottom:3px; width:8px; height:8px; border-right:2px solid var(--ink-2); border-bottom:2px solid var(--ink-2); opacity:.5; }
-.md-fwrap{ position:relative; height:84px; flex:none; margin-top:8px; border:1.5px solid var(--accent); border-radius:10px; background:#fff; overflow:hidden; }
-.md-fscroll{ height:100%; overflow-x:auto; overflow-y:hidden; }
-.md-fwrap #mdField{ margin:0; min-height:0; padding:8px 14px; border:0; border-radius:0; width:max-content; min-width:100%; height:100%; display:flex; align-items:center; box-sizing:border-box; }
+.md-fwrap{ position:relative; min-height:84px; max-height:min(360px, 42vh); height:auto; flex:none; margin-top:8px; border:1.5px solid var(--accent); border-radius:10px; background:#fff; overflow:hidden; display:flex; flex-direction:column; }
+.md-fscroll{ flex:1 1 auto; min-height:0; max-height:min(356px, 42vh); overflow-x:auto; overflow-y:auto; display:flex; align-items:safe center; }
+.md-fwrap #mdField{ margin:0; min-height:64px; padding:10px 14px; border:0; border-radius:0; width:max-content; min-width:100%; height:auto; display:flex; align-items:center; box-sizing:border-box; }
 .md-fgrip{ position:absolute; right:2px; bottom:2px; width:14px; height:14px; cursor:ns-resize; z-index:3;
   background:linear-gradient(135deg, transparent 50%, var(--ink-2) 50%, var(--ink-2) 60%, transparent 60%, transparent 72%, var(--ink-2) 72%, var(--ink-2) 82%, transparent 82%); opacity:.6; }
 .md-prevd summary{ cursor:pointer; font-size:12px; color:var(--ink-2); margin:4px 0; }
@@ -313,8 +322,10 @@ body.nopages-on .ctxbar{ left:58px; }
 .hf.editing .hf-text{ min-height:1.3em; cursor:text; }
 .hf .hf-editor{ outline:none; }
 .hf .hf-editor p{ margin:0; }
-.hf-label{ position:absolute; left:-4px; white-space:nowrap; font:600 11px var(--ui); color:#fff; background:#2f6fdb; padding:2px 7px; border-radius:4px; pointer-events:none; }
-.hf.hdr .hf-label{ top:calc(100% + 8px); } .hf.ftr .hf-label{ bottom:calc(100% + 8px); }
+.hf-meta{ position:absolute; left:-4px; right:-4px; display:flex; flex-direction:column; align-items:flex-start; gap:4px; pointer-events:none; z-index:8; }
+.hf.hdr .hf-meta{ top:calc(100% + 6px); }
+.hf.ftr .hf-meta{ bottom:calc(100% + 6px); flex-direction:column-reverse; }
+.hf-label{ position:static; max-width:100%; white-space:normal; line-height:1.3; font:600 11px var(--ui); color:#fff; background:#2f6fdb; padding:2px 7px; border-radius:4px; pointer-events:none; box-sizing:border-box; }
 /* lines in the header / footer: across the whole box (position set by the app from the paragraph with the line) */
 .hf.rt{ padding-top:7px; } .hf.rb{ padding-bottom:7px; }
 .hf.rt::before,.hf.rb::after{ content:''; position:absolute; left:0; right:0; pointer-events:none; }
@@ -792,7 +803,7 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 #popFile .mitem .subarr{ display:inline-flex; flex:none; color:var(--ink-2); margin-left:2px; }
 #popFile .mitem .subarr svg{ width:14px; height:14px; }
 #popFile .mitem.sub-on{ background:var(--hover); }
-#popOpenSub{ min-width:260px; max-width:360px; z-index:51; }
+#popOpenSub{ min-width:260px; max-width:360px; z-index:76; }
 /* a narrow window (half a screen): the title goes to its own row, so every button of the top bar stays reachable */
 @media (max-width:980px){
   .bar1{ grid-template-columns:1fr auto; row-gap:6px; }
@@ -841,10 +852,8 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 #pagesNav{ container-type:inline-size; container-name:pnav; }
 @container pnav (max-width: 160px){ #pagesNav .navtoggle .navico{ display:none; } }
 
-/* header/footer margin overflow warning badge (shown while editing) */
-.hf-warn{ position:absolute; right:-4px; white-space:nowrap; font:600 11px var(--ui); color:#fff; background:#c0392b; padding:2px 7px; border-radius:4px; pointer-events:none; box-shadow:0 1px 4px rgba(0,0,0,.25); }
-.hf.hdr .hf-warn{ top:calc(100% + 8px); }
-.hf.ftr .hf-warn{ bottom:calc(100% + 8px); }
+/* header/footer margin overflow warning badge (shown while editing, stacked cleanly inside .hf-meta) */
+.hf-warn{ position:static; max-width:100%; white-space:normal; line-height:1.3; font:600 11px var(--ui); color:#fff; background:#c0392b; padding:2px 7px; border-radius:4px; pointer-events:none; box-shadow:0 1px 4px rgba(0,0,0,.25); box-sizing:border-box; }
 
 /* comments: editing, per-reply actions, and orphan-comment indicator / cleanup */
 .cmtcard .crtop{ display:flex; align-items:center; gap:4px; }

@@ -176,13 +176,30 @@ function applyFirstLine() {
 }
 $('#pfFirstKind').addEventListener('change', applyFirstLine);
 /* tab stops of the selected paragraphs */
+const TAB_ALIGNS = new Set(['left', 'center', 'right']);
+const TAB_LEADERS = new Set(['dot', 'line']);
+function sanitizeTabs(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const pos = Number(raw.pos);
+    if (!Number.isFinite(pos) || !(pos > 0 && pos < 60)) continue;
+    const align = TAB_ALIGNS.has(raw.align) ? raw.align : 'left';
+    const entry = { pos: Math.round(pos * 1000) / 1000, align };
+    if (TAB_LEADERS.has(raw.leader)) entry.leader = raw.leader;
+    out.push(entry);
+  }
+  return out.sort((a, b) => a.pos - b.pos);
+}
 /** The stops of the selected paragraph: its own, or – when it has none – those of its paragraph style in the template. */
 function tabInfo() {
   const head = AE().isActive('heading'), a = head ? AE().getAttributes('heading') : AE().getAttributes('paragraph');
   if (a.tabStops === 'hf') return { list: [], fromTpl: false };
-  if (a.tabStops) { try { return { list: JSON.parse(a.tabStops), fromTpl: false }; } catch (e) { return { list: [], fromTpl: false }; } }
+  if (a.tabStops) { try { return { list: sanitizeTabs(JSON.parse(a.tabStops)), fromTpl: false }; } catch (e) { return { list: [], fromTpl: false }; } }
   const k = head ? 'h' + (a.level || 1) : 'p', st = hfEd ? null : (tpl.styles[k] || {}).tabs;
-  return st && st.length ? { list: st.map(x => ({ ...x })), fromTpl: true } : { list: [], fromTpl: false };
+  const clean = sanitizeTabs(st);
+  return clean.length ? { list: clean, fromTpl: true } : { list: [], fromTpl: false };
 }
 const curTabs = () => tabInfo().list;
 const AL = { left: 'balra', center: 'középre', right: 'jobbra' }, LD = { dot: ', pontozott', line: ', vonallal' };
@@ -191,17 +208,21 @@ function showTabs() {
   const { list: t, fromTpl } = tabInfo();
   $('#tabFromTpl').hidden = !fromTpl;
   const lead = v => `<option value=""${!v ? ' selected' : ''}>üres</option><option value="dot"${v === 'dot' ? ' selected' : ''}>pont</option><option value="line"${v === 'line' ? ' selected' : ''}>vonal</option>`;
-  $('#tabList').innerHTML = t.length ? t.map((x, i) => i === tabEditing
-    ? `<div class="tabrow editing"><input type="number" step="0.25" min="0.25" class="tabEdPos" value="${x.pos}" aria-label="Pozíció (cm)"><span class="unit">cm</span><select class="tabEdLead" aria-label="Kitöltés">${lead(x.leader)}</select><button class="btn primary" data-oktab="${i}">OK</button></div>`
-    : `<div class="tabrow${fromTpl ? ' tpl' : ''}"><span>${String(x.pos).replace('.', ',')} cm – ${AL[x.align] || 'balra'}${LD[x.leader] || ''}${fromTpl ? ' (sablon)' : ''}</span><span class="tabbtns"><button class="tb mini" data-edtab="${i}" title="Pozíció és kitöltés módosítása">${svg('edit')}</button><button class="tb mini" data-deltab="${i}" title="Tabulátor törlése">✕</button></span></div>`).join('')
+  $('#tabList').innerHTML = t.length ? t.map((x, i) => {
+    const posNum = Number(x.pos), posAttr = esc(String(posNum)), posTxt = esc(String(posNum).replace('.', ','));
+    return i === tabEditing
+      ? `<div class="tabrow editing"><input type="number" step="0.25" min="0.25" class="tabEdPos" value="${posAttr}" aria-label="Pozíció (cm)"><span class="unit">cm</span><select class="tabEdLead" aria-label="Kitöltés">${lead(x.leader)}</select><button class="btn primary" data-oktab="${i}">OK</button></div>`
+      : `<div class="tabrow${fromTpl ? ' tpl' : ''}"><span>${posTxt} cm – ${AL[x.align] || 'balra'}${LD[x.leader] || ''}${fromTpl ? ' (sablon)' : ''}</span><span class="tabbtns"><button class="tb mini" data-edtab="${i}" title="Pozíció és kitöltés módosítása">${svg('edit')}</button><button class="tb mini" data-deltab="${i}" title="Tabulátor törlése">✕</button></span></div>`;
+  }).join('')
     : '<div class="phint" style="margin:2px 0 4px">Nincs tabulátor.</div>';
   const inp = $('#tabList .tabEdPos'); if (inp) { inp.focus(); inp.select(); }
 }
 /** The stops of the selected paragraphs (an empty list over the template's stops: none here, on purpose). */
 function setTabs(list) {
+  if (hfEd) { closePops(); toast('Az élőfejben és az élőlábban ez nem használható.'); return; }
   const fromTpl = tabInfo().fromTpl; tabEditing = -1;
-  list.sort((a, b) => a.pos - b.pos);
-  AE().chain().setParaAttrs({ tabStops: list.length ? JSON.stringify(list) : (fromTpl ? '[]' : null) }).run(); showTabs(); relayout(0);
+  const clean = sanitizeTabs(list);
+  AE().chain().setParaAttrs({ tabStops: clean.length ? JSON.stringify(clean) : (fromTpl ? '[]' : null) }).run(); showTabs(); relayout(0);
 }
 function okTabEdit(i) {
   const row = $('#tabList .tabrow.editing'); if (!row) return;
@@ -213,7 +234,7 @@ function okTabEdit(i) {
   setTabs([...t.filter(x => x.pos !== v), { ...rest, pos: v, ...(lead ? { leader: lead } : {}) }]);
 }
 $('#tabAdd').addEventListener('click', () => { const v = parseFloat(String($('#tabPos').value).replace(',', '.')); if (!(v > 0 && v < 60)) return; setTabs([...curTabs().filter(x => x.pos !== v), { pos: v, align: $('#tabAlign').value, ...($('#tabLeader').value ? { leader: $('#tabLeader').value } : {}) }]); $('#tabPos').value = ''; });
-$('#popTabs').onopen = () => { tabEditing = -1; showTabs(); };
+$('#popTabs').onopen = () => { if (hfEd) { closePops(); toast('Az élőfejben és az élőlábban ez nem használható.'); return; } tabEditing = -1; showTabs(); };
 $('#tabRightMargin').addEventListener('click', () => {      // right tab exactly at the right margin (width of the text column)
   const v = Math.round(editor.view.dom.clientWidth / (96 / 2.54) * 100) / 100;
   setTabs([...curTabs().filter(x => Math.abs(x.pos - v) > 0.01), { pos: v, align: 'right', ...($('#tabLeader').value ? { leader: $('#tabLeader').value } : {}) }]);

@@ -24,6 +24,7 @@ function applyLayout(n) {
     if (target) {
       target.replaceWith(liveHfBox);
       hfOpen.box = liveHfBox;
+      if (reopen.focus && hfEd && !hfEd.isDestroyed) hfEd.view.focus();
     } else {
       discardHF();
       editHF(reopen.kind, reopen.v, reopen);

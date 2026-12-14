@@ -101,9 +101,12 @@ async function openDraft(id) {
     if (nextPath && await fileState(nextPath) === false) nextPath = null;
     loadData(v);
     setCurrentPath(nextPath);
-    await deleteDraft(id);
     if (getCurrentPath()) titleFromFile();
-    dirty = true; editedNow = false; sessionOpen = true; setStatus(); saveSoon(); showHome(false);
+    dirty = true; editedNow = false; sessionOpen = true; setStatus();
+    clearTimeout(autoT); autoT = 0;
+    const saved = await saveLocal();
+    if (saved) await deleteDraft(id);
+    showHome(false);
     toast(getCurrentPath() ? 'Visszaállítva – a módosítások még nincsenek a fájlba mentve.' : 'Visszaállítva – még nincs fájlba mentve.');
   } catch (e) {
     setCurrentPath(prevPath);

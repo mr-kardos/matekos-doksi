@@ -32,7 +32,10 @@ function toast(t) {
   const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.remove('on'), Math.min(10000, Math.max(3200, String(t).length * 65)));
 }
-$('#toast').addEventListener('click', () => { const el = $('#toast'); clearTimeout(el._t); el.classList.remove('on'); });
+function hideToast() {
+  const el = $('#toast'); clearTimeout(el._t); el.classList.remove('on');
+}
+$('#toast').addEventListener('click', hideToast);
 /* the error messages of the system, the file plugin or the ZIP library (often English) -> short Hungarian ones */
 const ERR_HU = [
   [/forbidden path|not allowed on the scope|permission denied|access is denied|os error 5\b|EACCES|EPERM/i, 'a programnak nincs hozzáférése ehhez a fájlhoz vagy mappához'],
@@ -113,9 +116,10 @@ async function saveLocal() {
   const p = autosave(autoValue());
   lastSavePromise = p;
   const ok = await p;
-  if (ok) { if (autoFailed) { autoFailed = false; setStatus(); } return; }
+  if (ok) { if (autoFailed) { autoFailed = false; setStatus(); } return true; }
   if (!autoFailed) toast('Az automatikus mentés nem sikerült – mentsd el a dokumentumot!');
   autoFailed = true; setStatus();
+  return false;
 }
 async function flushAutosave() {
   safeFlushHF();
@@ -161,11 +165,19 @@ function checkDocument(d) {
     catch (e) { throw new DocumentError('A dokumentum olyan részt tartalmaz, amit ez a programváltozat nem ismer (újabb változat készítette, vagy a fájl sérült). Frissítsd a programot.'); }
   } else if (typeof d.html !== 'string') throw new DocumentError('A fájl nem tartalmaz dokumentumot.');
 }
-function loadData(d) {
-  checkDocument(d);                                   // throws – and then nothing has changed
-  safeDiscardHF();                                    // never write previous document's open header/footer onto the new one
+function resetDocumentUiState() {
+  closePops();
+  if (typeof closeFormulaEditorIfOpen === 'function') closeFormulaEditorIfOpen();
+  safeDiscardHF();
+  if (typeof cancelPainter === 'function') cancelPainter();
+  if (typeof cropMode !== 'undefined' && cropMode && typeof endCrop === 'function') endCrop();
+  tblCtx = null;
   activeCmt = null; cmtSel = null; keptSel = null; cmtEditing = null;
   resetIgnored(editor.view);
+}
+function loadData(d) {
+  checkDocument(d);                                   // throws – and then nothing has changed
+  resetDocumentUiState();                             // close stale dialogs/HF and clear comment/spell state before loading
   tpl = normalizeTpl(d.tpl || {});
   docColors = cleanColors(d.colors); refreshPickers();
   customTpl = d.customTpl && d.customTpl.tpl ? { name: d.customTpl.name, tpl: d.customTpl.tpl, ...(d.customTplPath ? { path: d.customTplPath } : {}) } : null;

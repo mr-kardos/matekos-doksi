@@ -235,14 +235,14 @@ function drawTableHandles() {
   const colOn = i => cs && sel.isColSelection() && i >= rect.left && i < rect.right;
   const rowOn = i => cs && sel.isRowSelection() && i >= rect.top && i < rect.bottom;
   const allOn = cs && sel.isColSelection() && sel.isRowSelection();
-  const inv = 1 / scale, gapY = 18 * inv, gapX = 18 * inv;
-  let h = `<button class="th-btn${allOn ? ' on' : ''}" data-ts="all" title="A teljes táblázat kijelölése" style="left:${tr.x - gapX}px;top:${tr.y - gapY}px">◢</button>`;
-  cols.forEach((r, i) => { if (r) h += `<button class="th-btn${colOn(i) ? ' on' : ''}" data-ts="col" data-i="${i}" title="Oszlop kijelölése" style="left:${r.x + r.w / 2 - 8 * inv}px;top:${tr.y - gapY}px">▼</button>`; });
+  const inv = 1 / scale, gapY = 18 * inv, gapX = 18 * inv, colTop = tr.y - 7 * inv;
+  let h = `<button class="th-btn${allOn ? ' on' : ''}" data-ts="all" title="A teljes táblázat kijelölése" style="left:${tr.x - gapX}px;top:${tr.y - 12 * inv}px">◢</button>`;
+  cols.forEach((r, i) => { if (r) h += `<button class="th-btn col${colOn(i) ? ' on' : ''}" data-ts="col" data-i="${i}" title="Oszlop kijelölése" style="left:${r.x + r.w / 2 - 8 * inv}px;top:${colTop}px">▼</button>`; });
   rows.forEach((r, i) => { if (r && r.h > 0) h += `<button class="th-btn row${rowOn(i) ? ' on' : ''}" data-ts="row" data-i="${i}" title="Sor kijelölése" style="left:${tr.x - gapX}px;top:${r.y + r.h / 2 - 8 * inv}px">▶</button>`; });
   if (table.attrs.pin) {
     const wr = toStack(wrap.getBoundingClientRect());
     h += `<div class="tbl-frame" style="left:${wr.x - 3 * inv}px;top:${wr.y - 3 * inv}px;width:${wr.w + 6 * inv}px;height:${wr.h + 6 * inv}px"></div>`
-      + `<button class="th-btn mv" data-ts="move" title="A táblázat áthelyezése (húzd)" style="left:${wr.x + wr.w / 2 - 12 * inv}px;top:${wr.y - gapY - 32 * inv}px">${svg('move')}</button>`;   // above the column selectors
+      + `<button class="th-btn mv" data-ts="move" title="A táblázat áthelyezése (húzd)" style="left:${wr.x + wr.w / 2 - 12 * inv}px;top:${wr.y - gapY - 22 * inv}px">${svg('move')}</button>`;   // above the column selectors
   }
   if (layer._key !== h) { layer.innerHTML = h; layer._key = h; }
 }

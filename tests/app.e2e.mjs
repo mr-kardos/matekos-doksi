@@ -66,10 +66,12 @@ test('every ribbon command and popup works', async () => {
   assert.ok(await until(() => document.querySelector('#mathDlg').hidden), 'the formula editor closed with Esc');
   const pops = await page.evaluate(() => [...new Set([...document.querySelectorAll('.ribbon [data-pop], .bar1 [data-pop]')].map(b => b.dataset.pop))]);
   for (const id of pops) {
-    await page.mouse.click(700, 420);
+    await page.evaluate(() => { window.mdoksi.editor.view.dom.focus({ preventScroll: true }); });
+    await page.waitForTimeout(40);
     await page.evaluate(id => document.querySelector(`[data-pop="${id}"]`).click(), id);
     assert.ok(await shown('#' + id), 'popup ' + id);
-    await page.keyboard.press('Escape'); await page.evaluate(() => document.body.click());
+    await page.keyboard.press('Escape');
+    await until(s => { const e = document.querySelector(s); return !e || e.hidden; }, '#' + id);
     noErrors('popup ' + id);
   }
 });
@@ -109,19 +111,24 @@ test('non-breaking space, link, find in the header', async () => {
   await page.keyboard.press('Control+Shift+Space');
   assert.ok(await page.evaluate(() => window.mdoksi.editor.state.doc.textContent.includes('\u00a0')), 'non-breaking space');
   await page.evaluate(() => { const ed = window.mdoksi.editor; ed.commands.setTextSelection({ from: 3, to: 8 }); });
-  await page.keyboard.press('Control+k'); await page.waitForTimeout(150);
-  assert.ok(await visible('#popLink'));
+  await page.keyboard.press('Control+k');
+  assert.ok(await shown('#popLink'), '#popLink opened');
   await page.fill('#linkIn', 'example.com'); await page.press('#linkIn', 'Enter');
   assert.equal(await page.evaluate(() => window.mdoksi.editor.view.dom.querySelector('a[href]')?.getAttribute('href')), 'https://example.com');
   // a word in the header
   await page.evaluate(() => window.mdoksi.editHF('header', 'odd'));
   assert.ok(await until(() => !!(document.activeElement && document.activeElement.closest('.hf'))), 'the header has the focus');
-  await page.keyboard.type(' Fejlecproba'); await page.evaluate(() => window.mdoksi.closeHF()); await page.waitForTimeout(300);
+  await page.keyboard.type(' Fejlecproba');
+  assert.ok(await until(() => document.querySelector('.hf.editing')?.textContent.includes('Fejlecproba')), 'typed into header');
+  await page.evaluate(() => window.mdoksi.closeHF());
+  assert.ok(await until(() => !document.querySelector('.hf.editing')), 'header closed');
   await page.evaluate(() => document.querySelector('[data-pop="popFind"]').click());
+  assert.ok(await shown('#popFind'), '#popFind opened');
   await page.fill('#findIn', 'Fejlecproba');
-  await page.waitForFunction(() => /ebből 1/.test(document.querySelector('#findInfo').textContent), null, { timeout: 3000 }).catch(() => {});
+  assert.ok(await until(() => /1 találat \(ebből 1/.test(document.querySelector('#findInfo').textContent)), 'header match found');
   assert.match(await page.textContent('#findInfo'), /1 találat \(ebből 1/);
-  await page.press('#findIn', 'Enter'); await page.waitForTimeout(400);
+  await page.press('#findIn', 'Enter');
+  assert.ok(await until(() => /élőfejben/.test(document.querySelector('#findInfo').textContent)), 'jumped to header match');
   assert.match(await page.textContent('#findInfo'), /élőfejben/);
   noErrors('features');
 });
@@ -216,7 +223,7 @@ test('narrow window: every top-bar button stays on screen', async () => {
   noErrors('narrow window');
 });
 
-test('fresh first launch stays clean (!dirty), Home has #homeDocx, File has #fNewWin, #homeNew opens without confirm', async () => {
+test('fresh first launch stays clean (!dirty), Home has #homeDocx, File has #fHome and #fOpen, #homeNew opens without confirm', async () => {
   const { ctx, dir } = await launchCtx();
   const p = ctx.pages()[0] || await ctx.newPage();
   const errs = [];
@@ -235,7 +242,8 @@ test('fresh first launch stays clean (!dirty), Home has #homeDocx, File has #fNe
     assert.ok(await p.evaluate(() => document.querySelector('#home').hidden), 'Home screen closed after #homeNew');
     await p.click('#bFile');
     await p.waitForTimeout(150);
-    assert.ok(await p.isVisible('#fNewWin'), 'File menu has Új ablak (#fNewWin)');
+    assert.ok(await p.isVisible('#fHome'), 'File menu has Kezdőképernyő (#fHome)');
+    assert.ok(await p.isVisible('#fOpen'), 'File menu has Megnyitás (#fOpen)');
     assert.deepEqual(errs, [], 'fresh launch console/network/page errors');
   } finally {
     await closeCtx(ctx, dir);
@@ -480,7 +488,8 @@ test('desktop-only Hungarian message on browser Save and Home live draft refresh
   assert.ok(!/Cannot read properties|invoke/i.test(msg), 'no raw JS error in message: ' + msg);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(150);
-  await click('#bFile'); await page.waitForTimeout(150);
+  await click('#bFile');
+  assert.ok(await shown('#popFile'), 'File menu opened');
   await click('#fHome');
   assert.ok(await shown('#home'), 'Home screen reopened');
   assert.ok(await visible('#homeDocx'), '#homeDocx visible on Home');
@@ -489,9 +498,13 @@ test('desktop-only Hungarian message on browser Save and Home live draft refresh
 });
 
 test('v1.4.2 fixes: space caret stability, red picture anchor, and paragraph hanging indent + Lektor mode', async () => {
-  // Start a clean document from Home
+  // Start a clean document from Home (confirm discard if previous test left unsaved edits)
   await page.click('#homeNew');
-  await page.waitForTimeout(600);
+  if (await until(() => !document.querySelector('#cfm').hidden, null, 600)) {
+    await page.click('#cfm .btn.danger:not([hidden])');
+  }
+  assert.ok(await until(() => document.querySelector('#home').hidden), 'Home closed for clean document');
+  await page.waitForTimeout(300);
   // Enable Lektor mode
   await page.evaluate(() => {
     const b = document.querySelector('[data-cmd="marks"]');

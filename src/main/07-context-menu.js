@@ -134,10 +134,18 @@ $('#ctxMenu').addEventListener('click', e => {
   if (it && it.fn) it.fn();
 });
 
-/* format painter: applied when the mouse is released over a selection */
+/* format painter: applied when the mouse is released over a selection inside the editor */
+let painterDown = false;
+function cancelPainter() {
+  if (!painter) return;
+  painter = null; painterDown = false;
+  document.body.classList.remove('painting');
+  hideToast();
+  updateToolbar();
+}
 function applyPainter() {
   const ed = editor, st = ed.state, { from, to, empty } = st.selection;
-  if (!painter || empty) return;
+  if (!painter || hfEd || empty) return;
   const tr = st.tr;
   const FORMAT = ['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript', 'highlight', 'textStyle'];
   for (const n of FORMAT) { const t = st.schema.marks[n]; if (t) tr.removeMark(from, to, t); }
@@ -158,8 +166,18 @@ function applyPainter() {
     if (!ed.isActive(L.type)) ed.chain().focus()[L.type === 'bulletList' ? 'toggleBulletList' : 'toggleOrderedList']().run();
     applyListAttrs(L.type, { ...L.attrs });
   }
-  painter = null; document.body.classList.remove('painting'); updateToolbar();
+  cancelPainter();
 }
-document.addEventListener('mouseup', () => { if (painter) setTimeout(applyPainter, 0); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && painter) { painter = null; document.body.classList.remove('painting'); updateToolbar(); } });
+editor.view.dom.addEventListener('pointerdown', e => {
+  if (painter && e.button === 0 && !hfEd) painterDown = true;
+});
+document.addEventListener('mouseup', e => {
+  const wasDown = painterDown;
+  painterDown = false;
+  if (!painter || !wasDown || hfEd) return;
+  const t = e.target && (e.target.nodeType === 1 ? e.target : e.target.parentElement);
+  if (!t || !editor.view.dom.contains(t)) return;
+  setTimeout(applyPainter, 0);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && painter) cancelPainter(); });
 

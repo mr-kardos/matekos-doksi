@@ -128,7 +128,7 @@ async function openPath(p) {
 async function newDocument() {
   closePops();
   if (!await okToReplace('Új dokumentumot kezdesz. A mostani nem mentett módosításai elvesznek. Folytatod?', 'Új dokumentum')) return false;
-  if (typeof discardHF === 'function') discardHF();
+  resetDocumentUiState();
   tpl = startTpl(); customTpl = null; docComments = []; docToc = null; docColors = []; refreshPickers(); $('#docTitle').value = 'Névtelen dokumentum'; setCurrentPath(null);
   editor.commands.setContent('<p></p>'); fillPanel(); applyTpl(true); resetTplHistory();
   dirty = false; editedNow = false; sessionOpen = true; setStatus(); saveSoon();
@@ -146,7 +146,7 @@ async function doImportDocx() {
   try {
     const r = await importDocx(picked.buf);
     if (dirty && !editedNow && await shelveDraft(autoValue())) toast('Az előző, nem mentett dokumentum megmaradt – a kezdőképernyőn állítható vissza.');
-    if (typeof discardHF === 'function') discardHF();
+    resetDocumentUiState();
     // the document gets the selected template (fonts, sizes, paragraph styles) – with the Word file's paper size
     // (always upright) and margins, so the lines and pages break as in Word
     setCurrentPath(null); customTpl = null; docComments = []; docToc = null; docColors = []; refreshPickers();

@@ -71,7 +71,7 @@ $('#fImportMd').addEventListener('click', async () => {
   try {
     const r = importMarkdown(picked.text);
     if (dirty && !editedNow && await shelveDraft(autoValue())) toast('Az előző, nem mentett dokumentum megmaradt – a kezdőképernyőn állítható vissza.');
-    if (typeof discardHF === 'function') discardHF();
+    resetDocumentUiState();
     setCurrentPath(null); customTpl = null; docComments = []; docToc = null; docColors = []; refreshPickers();
     $('#docTitle').value = picked.name.replace(/\.(md|markdown|txt)$/i, '');
     editor.commands.setContent(r.doc, { emitUpdate: false });
@@ -81,6 +81,8 @@ $('#fImportMd').addEventListener('click', async () => {
 });
 $('#expMd').addEventListener('click', async () => {
   closePops();
+  flushFormulaEditorIfOpen();
+  safeFlushHF();
   try {
     const r = exportMarkdown(editor.getJSON(), docTitle(), tpl.lists.num);
     toast(await saveMarkdown(r.md, docTitle()) + (r.report.images ? ` (${r.report.images} kép kimaradt)` : ''));
@@ -89,6 +91,8 @@ $('#expMd').addEventListener('click', async () => {
 /* LaTeX: a .tex file – or, with pictures, a .zip with the .tex and an images folder (as Overleaf takes it) */
 $('#expTex').addEventListener('click', async () => {
   closePops();
+  flushFormulaEditorIfOpen();
+  safeFlushHF();
   try {
     const r = exportLatex(editor.getJSON(), docTitle(), tpl), base = safeName(docTitle());
     let name;
@@ -223,6 +227,15 @@ async function windowTheme() {
 }
 themeLabel(); windowTheme();
 if ($('#fVer')) $('#fVer').textContent = 'v' + APP_VERSION;
+$('#fHome')?.addEventListener('click', () => {
+  closePops();
+  flushFormulaEditorIfOpen();
+  safeFlushHF();
+  sessionOpen = true;
+  clearTimeout(autoT);
+  saveLocal();
+  showHome(true);
+});
 $('#fUpdates')?.addEventListener('click', () => { closePops(); openLink('https://github.com/mr-kardos/matekos-doksi/releases'); });
 $('#expPdf').addEventListener('click', doPdf);
 $('#expPrint').addEventListener('click', doPrint);

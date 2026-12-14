@@ -183,7 +183,7 @@ function hfDocMatches(json, re) {
   })(json || {});
   return out;
 }
-/** Every match in the headers / footers of the page types in use: [{kind, v, cell, k (its number in the cell)}]. */
+/** Every match in the headers / footers of the page types in use (plus page-range headers). */
 function hfMatches(re) {
   const out = [];
   const vars = activeHfVars();
@@ -191,24 +191,54 @@ function hfMatches(re) {
     const json = hfOpen && hfOpen.kind === kind && hfOpen.v === v ? (hfEds.find(e => e._cell === cell) || {}).getJSON?.() : (tpl[kind] && tpl[kind][v] && tpl[kind][v][cell]);
     hfDocMatches(json, re).forEach((m, k) => out.push({ kind, v, cell, k }));
   }
+  const ranges = Array.isArray(tpl.hfRanges) ? tpl.hfRanges : [];
+  ranges.forEach((rg, ri) => {
+    if (!rg || typeof rg !== 'object') return;
+    for (const cell of ['l', 'c', 'r']) {
+      const txt = typeof rg[cell] === 'string' ? rg[cell] : '';
+      if (!txt) continue;
+      re.lastIndex = 0; let m, k = 0;
+      while ((m = re.exec(txt))) {
+        if (!m[0]) { re.lastIndex++; continue; }
+        out.push({ range: true, ri, cell, k: k++, start: m.index, end: m.index + m[0].length });
+      }
+    }
+  });
   return out;
 }
-let findHf = -1;                      // the header / footer match shown now (-1: in the text)
-function showHfMatch(list, j, total, before) {
-  const m = list[j]; findHf = j; clearFind();
-  if (!hfOpen || hfOpen.kind !== m.kind || hfOpen.v !== m.v) editHF(m.kind, m.v, { cell: m.cell });
-  const ed = hfEds.find(e => e._cell === m.cell); if (!ed) return;
-  // the k-th match in this cell editor
-  const re = findRegex(); let k = 0, hit = null;
+function hfEditorHits(ed, re) {
+  const hits = [];
   ed.state.doc.descendants((n, pos) => {
-    if (hit || !n.isTextblock) return hit ? false : undefined;
+    if (!n.isTextblock) return;
     let run = '', at = 0;
-    const flush = () => { if (run && !hit) { re.lastIndex = 0; let x; while ((x = re.exec(run))) { if (!x[0]) { re.lastIndex++; continue; } if (k++ === m.k) { hit = { from: at + x.index, to: at + x.index + x[0].length }; break; } } } run = ''; };
+    const flush = () => {
+      if (run) { re.lastIndex = 0; let x; while ((x = re.exec(run))) { if (!x[0]) { re.lastIndex++; continue; } hits.push({ from: at + x.index, to: at + x.index + x[0].length }); } }
+      run = '';
+    };
     n.forEach((c, off) => { if (c.isText) { if (!run) at = pos + 1 + off; run += c.text; } else flush(); });
     flush(); return false;
   });
+  return hits;
+}
+let findHf = -1, findHfItem = null;   // the header / footer match shown now (-1: in the text)
+function showHfMatch(list, j, total, before) {
+  const m = list[j]; findHf = j; findHfItem = m; clearFind();
+  if (m.range) {
+    if (hfOpen) closeHF();
+    const rg = (tpl.hfRanges || [])[m.ri];
+    const inp = $(`#hfRangeList .hfr[data-r="${m.ri}"] input[data-f="${m.cell}"]`);
+    if (inp && inp.offsetParent) {
+      try { inp.focus({ preventScroll: true }); inp.setSelectionRange(m.start, m.end); } catch (e) { /* ignore */ }
+    }
+    const span = rg ? `${+rg.from || 1}–${+rg.to || '…'}. oldal` : '';
+    $('#findInfo').textContent = `${before + j + 1}. / ${total} találat – élőfej tartomány (${span})`;
+    return;
+  }
+  if (!hfOpen || hfOpen.kind !== m.kind || hfOpen.v !== m.v) editHF(m.kind, m.v, { cell: m.cell });
+  const ed = hfEds.find(e => e._cell === m.cell); if (!ed) return;
+  const hit = hfEditorHits(ed, findRegex())[m.k] || null;
   hfEd = ed;
-  if (hit) ed.chain().focus().setTextSelection(hit).run();
+  if (hit) { ed.commands.setTextSelection(hit); ed.view.focus(); }
   $('#findInfo').textContent = `${before + j + 1}. / ${total} találat – ${HF_NAMES[m.kind]} (${HF_VARS[m.v] || ''})`;
 }
 function clearFind() { const f = findKey.getState(editor.state); if (f && f !== DecorationSet.empty) editor.view.dispatch(editor.state.tr.setMeta(findKey, { clear: true }).setMeta('addToHistory', false)); }
@@ -261,15 +291,45 @@ function findNext() { findStep(1); }
 function replaceOne() {
   const re = findRegex(); if (!re) return;
   const rep = $('#replIn').value;
-  if (findHf >= 0 && hfEd) {                     // a match in the header / footer being edited (plain text, preserving marks)
+  if (findHf >= 0 && findHfItem && findHfItem.range) {
+    const m = findHfItem, rg = (tpl.hfRanges || [])[m.ri];
+    const txt = rg && typeof rg[m.cell] === 'string' ? rg[m.cell] : '';
+    const sub = txt.slice(m.start, m.end);
+    re.lastIndex = 0; const mm = m.end > m.start && sub.match(re);
+    if (mm && mm[0] === sub) {
+      rg[m.cell] = txt.slice(0, m.start) + rep + txt.slice(m.end);
+      renderHfRanges(); tplChanged();
+      const endOff = m.start + rep.length;
+      const cellOrd = c => (c === 'l' ? 0 : c === 'c' ? 1 : 2);
+      const nextHf = hfMatches(re), all = findMatches(re);
+      const idx = nextHf.findIndex(x => x.range && (x.ri > m.ri || (x.ri === m.ri && (cellOrd(x.cell) > cellOrd(m.cell) || (x.cell === m.cell && x.start >= endOff)))));
+      if (idx >= 0) { showHfMatch(nextHf, idx, all.length + nextHf.length, all.length); return; }
+      findHf = nextHf.length; findHfItem = null;
+    }
+    findNext(); return;
+  }
+  if (findHf >= 0 && hfEd && hfOpen) {             // a match in the header / footer being edited (plain text, preserving marks)
     const { from, to } = hfEd.state.selection, t = hfEd.state.doc.textBetween(from, to);
     re.lastIndex = 0; const m = from !== to && t.match(re);
     if (m && m[0] === t) {
+      const kind = hfOpen.kind, v = hfOpen.v, cell = hfEd._cell;
       const tr = hfEd.state.tr;
       if (rep) { const marks = hfEd.state.doc.resolve(Math.min(from + 1, to)).marks(); tr.replaceWith(from, to, hfEd.state.schema.text(rep, marks)); }
       else tr.delete(from, to);
       hfEd.view.dispatch(tr);
-      findHf--;
+      const endPos = from + rep.length;
+      const skipInCell = hfEditorHits(hfEd, re).filter(h => h.from < endPos).length;
+      const nextHf = hfMatches(re), all = findMatches(re);
+      const vars = activeHfVars();
+      const posKey = x => x.range ? 1e6 + x.ri * 3 + (x.cell === 'l' ? 0 : x.cell === 'c' ? 1 : 2)
+        : (x.kind === 'footer' ? vars.length * 3 : 0) + vars.indexOf(x.v) * 3 + (x.cell === 'l' ? 0 : x.cell === 'c' ? 1 : 2);
+      const curKey = posKey({ kind, v, cell });
+      const idx = nextHf.findIndex(x => {
+        const pk = posKey(x);
+        return pk > curKey || (pk === curKey && x.k >= skipInCell);
+      });
+      if (idx >= 0) { showHfMatch(nextHf, idx, all.length + nextHf.length, all.length); return; }
+      findHf = nextHf.length; findHfItem = null;
     }
     findNext(); return;
   }
@@ -371,8 +431,18 @@ function replaceAll() {
   let nHf = 0;
   const vars = activeHfVars();
   for (const kind of ['header', 'footer']) for (const v of vars) for (const cell of ['l', 'c', 'r']) if (tpl[kind] && tpl[kind][v] && tpl[kind][v][cell]) nHf += replaceInHfJson(tpl[kind][v][cell], re, rep);
-  if (nHf) tplChanged();
-  findHf = -1;
+  for (const rg of (Array.isArray(tpl.hfRanges) ? tpl.hfRanges : [])) {
+    if (!rg || typeof rg !== 'object') continue;
+    for (const cell of ['l', 'c', 'r']) {
+      if (typeof rg[cell] !== 'string' || !rg[cell]) continue;
+      re.lastIndex = 0;
+      let c = 0;
+      const next = rg[cell].replace(re, () => { c++; return rep; });
+      if (c) { rg[cell] = next; nHf += c; }
+    }
+  }
+  if (nHf) { renderHfRanges(); tplChanged(); }
+  findHf = -1; findHfItem = null;
   const n = textHits.length + nMathRepl + nHf;
   const skippedMath = inMathOk ? 0 : mathHits.length;
   const parts = [];
@@ -384,13 +454,14 @@ function replaceAll() {
 $('#findPrev')?.addEventListener('click', () => findStep(-1));
 $('#findNext').onclick = findNext; $('#findRepl').onclick = replaceOne; $('#findAll').onclick = replaceAll;
 $('#findIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); } });
+$('#replIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); replaceOne(); } });
 $('#findIn').addEventListener('input', () => {        // live highlighting while typing
-  findAt = -1; findHf = -1; const re = findRegex(); if (!re) { clearFind(); $('#findInfo').textContent = ''; return; }
+  findAt = -1; findHf = -1; findHfItem = null; const re = findRegex(); if (!re) { clearFind(); $('#findInfo').textContent = ''; return; }
   const all = findMatches(re), nHf = hfMatches(re).length; if (!all.length && !nHf) { clearFind(); $('#findInfo').textContent = 'Nincs találat.'; return; }
   editor.view.dispatch(editor.state.tr.setMeta(findKey, { all, cur: -1 }).setMeta('addToHistory', false)); $('#findInfo').textContent = `${all.length + nHf} találat` + (nHf ? ` (ebből ${nHf} az élőfejben / élőlábban)` : '');
 });
 $('#findCase').addEventListener('change', () => $('#findIn').dispatchEvent(new Event('input')));
-$('#popFind').onclose = () => { clearFind(); findAt = -1; findHf = -1; };
+$('#popFind').onclose = () => { clearFind(); findAt = -1; findHf = -1; findHfItem = null; };
 $('#popFind').onopen = () => {
   const { from, to } = editor.state.selection;
   if (from !== to && !(editor.state.selection instanceof NodeSelection)) $('#findIn').value = editor.state.doc.textBetween(from, to).slice(0, 80);

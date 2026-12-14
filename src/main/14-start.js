@@ -22,6 +22,7 @@
         if (closing) return;
         closing = true;
         try {
+          flushFormulaEditorIfOpen();
           safeFlushHF();
           if (!dirty) {
             // Flush any pending 900ms saveSoon() debounce so stale dirty drafts are never left in IndexedDB
@@ -95,8 +96,20 @@
     showHome(true);
   }
   if (isTauri()) {
-    try { const p = await watchOpenedFiles(openPath); if (p) await openPath(p); }
-    catch (e) { /* not available */ }
+    let openQueue = Promise.resolve();
+    const enqueueOpenPath = p => {
+      if (typeof p !== 'string' || !p.trim()) return openQueue;
+      openQueue = openQueue.then(() => openPath(p)).catch(() => {});
+      return openQueue;
+    };
+    try {
+      const first = await watchOpenedFiles(enqueueOpenPath);
+      if (Array.isArray(first)) {
+        for (const p of first) await enqueueOpenPath(p);
+      } else if (first) {
+        await enqueueOpenPath(first);
+      }
+    } catch (e) { /* not available */ }
   }
 })();
 

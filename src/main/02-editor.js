@@ -213,7 +213,7 @@ const editor = new Editor({
   },
   onUpdate: ({ transaction }) => { if (transaction && transaction.getMeta('kvInternal')) return; markDirty(); saveSoon(); },
   onSelectionUpdate: () => { if (editor.view.hasFocus()) tblCtx = null; updateToolbar(); },
-  onFocus: () => { if (hfEd) { hfEd = null; updateToolbar(); } updateOverlays(); },
+  onFocus: () => { if (hfOpen) { if (hfFocusPending) { if (hfEd && !hfEd.isDestroyed) hfEd.view.focus(); } else closeHF(); } else if (hfEd) { hfEd = null; updateToolbar(); } updateOverlays(); },
   onBlur: () => updateOverlays(),
   onTransaction: ({ transaction }) => { if (transaction.docChanged && tpl && tpl.hyphenate) hyphenSoon(300); if (transaction.docChanged && transaction.getMeta('addToHistory') !== false && !transaction.getMeta('history$')) tplRedo = []; if (transaction.docChanged && !editor.view.hasFocus()) tblCtx = null; if (keptSel && ((transaction.selectionSet && editor.view.hasFocus()) || transaction.docChanged)) { keptSel = null; drawComments(); } if (transaction.docChanged) { docVersion++; statsSoon(); if (panelView() === 'cmt') renderComments(); else if (docComments.length) drawComments(); } updateToolbar(); updateOverlays(); if (showMarks) marksSoon(transaction.docChanged ? 140 : 0); }
 });

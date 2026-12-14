@@ -77,6 +77,14 @@ function openMath(pos, node) {
 function flushFormulaEditorIfOpen() {
   if (isMathEditorOpen()) applyMathEditor();
 }
+function closeFormulaEditorIfOpen() {
+  if (isMathEditorOpen()) {
+    const btn = $('#mdCancel') || $('#mdX');
+    if (btn) btn.click();
+  }
+  if (mathTrack) untrackMathPlace(mathTrack);
+  showPreview(null);
+}
 
 const mprev = $('#mprev');
 function showPreview(p) {

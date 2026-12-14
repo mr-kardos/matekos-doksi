@@ -64,7 +64,8 @@ const COMMANDS = {
   toc: () => showPop('popToc', $('[data-pop="popMore"]')),
   math: () => openMath(null, null),
   painter: () => {
-    if (painter) { painter = null; document.body.classList.remove('painting'); updateToolbar(); return; }
+    if (hfEd) return toast('Az élőfejben és az élőlábban ez nem használható.');
+    if (painter) { cancelPainter(); return; }
     const ed = AE(), st = ed.state, $f = st.selection.$from;
     const marks = (st.selection.empty ? (st.storedMarks || $f.marks()) : (st.doc.nodeAt(st.selection.from) || { marks: [] }).marks).filter(m => m.type.name !== 'link' && m.type.name !== 'lineShade');
     const blk = $f.parent, pa = {};
@@ -120,7 +121,8 @@ function updateToolbar() {
       if ($('#bAlign').dataset.al !== al) { $('#bAlign').dataset.al = al; $('#alignIco').innerHTML = svg({ left: 'alignL', center: 'alignC', right: 'alignR', justify: 'alignJ' }[al]); }
       $('#bAlign').classList.toggle('on', al !== 'left');
       for (const b of $$('#popAlign [data-align]')) b.classList.toggle('on', b.dataset.align === al); }
-    $('#styleSel').value = AE().isActive('heading', { level: 1 }) ? 'h1' : AE().isActive('heading', { level: 2 }) ? 'h2' : AE().isActive('heading', { level: 3 }) ? 'h3' : 'p';
+    $('#styleSel').disabled = !!hfEd;
+    $('#styleSel').value = !hfEd && AE().isActive('heading', { level: 1 }) ? 'h1' : !hfEd && AE().isActive('heading', { level: 2 }) ? 'h2' : !hfEd && AE().isActive('heading', { level: 3 }) ? 'h3' : 'p';
     updateImgBar();
     $('#tableBar').hidden = !AE().isActive('table') || !$('#imgBar').hidden;
     syncCtxSpace();
@@ -132,7 +134,7 @@ for (const bar of [$('#ribbon'), $('#tableBar'), $('.b1left')]) {
   bar.addEventListener('mousedown', e => { if (e.target.closest('button') && !e.target.closest('[data-pop="popFile"],[data-pop="popExport"],[data-pop="popSave"],#bSave')) e.preventDefault(); });
   bar.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (hfEd && (['math', 'image', 'pageBreak', 'toc', 'bulletList', 'orderedList', 'indent', 'outdent', 'twoCols'].includes(b.dataset.cmd) || ['popTable', 'popShade', 'popBullet', 'popNum'].includes(b.dataset.pop)))
+    if (hfEd && (['math', 'image', 'pageBreak', 'toc', 'bulletList', 'orderedList', 'indent', 'outdent', 'twoCols', 'painter'].includes(b.dataset.cmd) || ['popTable', 'popShade', 'popBullet', 'popNum', 'popTabs'].includes(b.dataset.pop)))
       return toast('Az élőfejben és az élőlábban ez nem használható.');
     if (b.dataset.pop) return showPop(b.dataset.pop, b);
     if (b.dataset.cmd && COMMANDS[b.dataset.cmd]) return COMMANDS[b.dataset.cmd]();
@@ -142,6 +144,7 @@ for (const bar of [$('#ribbon'), $('#tableBar'), $('.b1left')]) {
   });
 }
 $('#styleSel').addEventListener('change', e => {
+  if (hfEd) { e.target.value = 'p'; return toast('Az élőfejben és az élőlábban ez nem használható.'); }
   const v = e.target.value;
   if (v === 'p') ch().setParagraph().run(); else ch().setHeading({ level: +v[1] }).run();
 });
@@ -241,7 +244,7 @@ $('#popMore').addEventListener('mousedown', e => e.preventDefault());
 $('#popMore').addEventListener('click', e => {
   const b = e.target.closest('[data-more]'); if (!b) return; closePops();
   const k = b.dataset.more, anchor = $('[data-pop="popMore"]');
-  if (k === 'link') showPop('popLink', anchor);
+  if (k === 'link') { if (hfEd) toast('Az élőfejben és az élőlábban ez nem használható.'); else showPop('popLink', anchor); }
   else if (k === 'toc') { if (hfEd) toast('Az \u00e9l\u0151fejben \u00e9s az \u00e9l\u0151l\u00e1bban ez nem haszn\u00e1lhat\u00f3.'); else showPop('popToc', anchor); }
   else if (k === 'nbsp') ch().insertContent('\u00a0').run();      // where the cursor is: the text, or the header / footer being edited
 });
