@@ -7,6 +7,10 @@ import { createServer } from 'vite';
 
 const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>', { pretendToBeVisual: true });
 for (const k of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'MutationObserver', 'getComputedStyle', 'DOMParser', 'NodeFilter', 'requestAnimationFrame', 'cancelAnimationFrame', 'InputEvent', 'KeyboardEvent', 'ClipboardEvent', 'Range', 'Selection', 'CSS', 'Event', 'CustomEvent']) { if (dom.window[k]) globalThis[k] = dom.window[k]; }
+const ZERO_RECT = { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} };
+if (!dom.window.Element.prototype.getClientRects) dom.window.Element.prototype.getClientRects = () => [ZERO_RECT];
+if (!dom.window.Range.prototype.getClientRects) dom.window.Range.prototype.getClientRects = () => [ZERO_RECT];
+if (!dom.window.Range.prototype.getBoundingClientRect) dom.window.Range.prototype.getBoundingClientRect = () => ZERO_RECT;
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
 after(() => server.close());
@@ -22,7 +26,7 @@ const EMPTY = { type: 'doc', content: [{ type: 'paragraph' }] };
 const ed = new Editor({
   element: document.getElementById('host'), content: EMPTY,
   extensions: [StarterKit.configure({ bulletList: false, orderedList: false, listItem: false, link: false, trailingNode: false }),
-    ListItem, X.KvBulletList, X.KvOrderedList, X.ListMarkers, X.ListItemAttrs, X.ListJoin, X.HunTyping, X.KvImage, X.Hyphens, X.ParaFormat, X.PageBreak, X.KvTable, X.KvTableRow, X.KvTableHeader, X.KvTableCell, X.TabNode, TextStyle, Color, FontSize, TextAlign.configure({ types: ['paragraph', 'heading'] })]
+    ListItem, X.KvBulletList, X.KvOrderedList, X.ListMarkers, X.ListItemAttrs, X.ListJoin, X.HunTyping, X.KvImage, X.Hyphens, X.ParaFormat, X.PageBreak, X.KvTable, X.KvTableRow, X.KvTableHeader, X.KvTableCell, X.TabNode, X.LineShade, X.FontOverrides, TextStyle, Color, FontSize, TextAlign.configure({ types: ['paragraph', 'heading'] })]
 });
 /** Type text the way the keyboard does (so the typing rules run). */
 const type = t => { for (const ch of t) { const { from, to } = ed.state.selection; if (!ed.view.someProp('handleTextInput', f => f(ed.view, from, to, ch))) ed.view.dispatch(ed.state.tr.insertText(ch, from, to)); } };
@@ -264,4 +268,338 @@ test('KvImage setWrap("ctr") puts image in its own paragraph without blank rows 
   assert.equal(after.content[1].attrs.spaceBefore, 12);
   assert.equal(after.content[1].attrs.spaceAfter, 18);
   assert.equal(after.content[0].attrs.textAlign, null);
+});
+
+test('Undo after ListJoin restores deleted paragraph between two lists (and un-ghosting is undoable)', () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const localEd = new Editor({
+    element: host,
+    content: {
+      type: 'doc',
+      content: [
+        { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'One' }] }] }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Mid' }] },
+        { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Two' }] }] }] }
+      ]
+    },
+    extensions: [
+      StarterKit.configure({ bulletList: false, orderedList: false, listItem: false, link: false, trailingNode: false }),
+      ListItem, X.KvBulletList, X.KvOrderedList, X.ListMarkers, X.ListItemAttrs, X.ListJoin
+    ]
+  });
+  const doc = localEd.state.doc;
+  const midStart = doc.child(0).nodeSize;
+  const midEnd = midStart + doc.child(1).nodeSize;
+  localEd.view.dispatch(localEd.state.tr.delete(midStart, midEnd));
+  // ListJoin should have merged the two orderedLists into one
+  assert.equal(localEd.getJSON().content.length, 1, 'adjacent orderedLists merged');
+  assert.equal(localEd.getJSON().content[0].content.length, 2, 'merged list has 2 items');
+  // Undo must restore the deleted paragraph and both separate lists
+  assert.equal(localEd.commands.undo(), true, 'undo succeeded');
+  const restored = localEd.getJSON().content;
+  assert.equal(restored.length, 3, 'all 3 top-level blocks restored');
+  assert.equal(restored[1].type, 'paragraph');
+  assert.equal(textOf(restored[1]), 'Mid', 'deleted middle paragraph text restored');
+
+  // Un-ghosting a ghost listItem via text input must also be cleanly undoable
+  const ghostEd = new Editor({
+    element: host,
+    content: {
+      type: 'doc',
+      content: [{
+        type: 'orderedList',
+        content: [{
+          type: 'listItem', attrs: { ghost: true },
+          content: [
+            { type: 'paragraph' },
+            { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Sub' }] }] }] }
+          ]
+        }]
+      }]
+    },
+    extensions: [
+      StarterKit.configure({ bulletList: false, orderedList: false, listItem: false, link: false, trailingNode: false }),
+      ListItem, X.KvBulletList, X.KvOrderedList, X.ListItemAttrs
+    ]
+  });
+  ghostEd.view.dispatch(ghostEd.state.tr.insertText('Hi', 3));
+  assert.equal(ghostEd.getJSON().content[0].content[0].attrs.ghost, false);
+  assert.equal(ghostEd.commands.undo(), true);
+  assert.equal(ghostEd.getJSON().content[0].content[0].attrs.ghost, true, 'undo restores ghost attribute');
+  localEd.destroy();
+  ghostEd.destroy();
+  host.remove();
+});
+
+test('Enter exits top-level list inside a table cell, outdents nested list, and Shift-Tab outside list is consumed', () => {
+  // 1. Top-level list inside a table cell: Enter on empty item must exit the list
+  ed.commands.setContent({
+    type: 'doc',
+    content: [{
+      type: 'table',
+      content: [{
+        type: 'tableRow',
+        content: [{
+          type: 'tableCell',
+          content: [{
+            type: 'orderedList',
+            content: [
+              { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'First' }] }] },
+              { type: 'listItem', content: [{ type: 'paragraph' }] }
+            ]
+          }]
+        }]
+      }]
+    }]
+  });
+  let emptyPos = null;
+  ed.state.doc.descendants((n, pos) => { if (n.type.name === 'paragraph' && !n.content.size) emptyPos = pos + 1; });
+  assert.ok(emptyPos != null);
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, emptyPos)));
+  assert.equal(ed.state.selection.$from.depth, 6, 'depth is 6 inside table > tr > td > ol > li > p');
+  assert.equal(X.changeListLevel(ed.view, -1), false, 'changeListLevel returns false when item is already at level 0');
+  const enterEvt = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  ed.view.someProp('handleKeyDown', f => f(ed.view, enterEvt));
+  const cellChildren = ed.getJSON().content[0].content[0].content[0].content;
+  assert.equal(cellChildren.length, 2, 'Enter exited top-level list inside table cell');
+  assert.equal(cellChildren[0].type, 'orderedList');
+  assert.equal(cellChildren[1].type, 'paragraph');
+
+  // 2. Nested list inside a table cell: Enter on empty nested item outdents to level 0 inside the cell
+  ed.commands.setContent({
+    type: 'doc',
+    content: [{
+      type: 'table',
+      content: [{
+        type: 'tableRow',
+        content: [{
+          type: 'tableCell',
+          content: [{
+            type: 'orderedList',
+            content: [{
+              type: 'listItem',
+              content: [
+                { type: 'paragraph', content: [{ type: 'text', text: 'Outer' }] },
+                { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }
+              ]
+            }]
+          }]
+        }]
+      }]
+    }]
+  });
+  emptyPos = null;
+  ed.state.doc.descendants((n, pos) => { if (n.type.name === 'paragraph' && !n.content.size) emptyPos = pos + 1; });
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, emptyPos)));
+  const enterNested = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  ed.view.someProp('handleKeyDown', f => f(ed.view, enterNested));
+  const cellList = ed.getJSON().content[0].content[0].content[0].content;
+  assert.equal(cellList.length, 1);
+  assert.equal(cellList[0].content.length, 2, 'nested empty item outdented to level 0 inside the cell list');
+
+  // 3. List inside table inside outer list: indenting inner item must NOT modify outer list
+  ed.commands.setContent({
+    type: 'doc',
+    content: [{
+      type: 'orderedList',
+      content: [{
+        type: 'listItem',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'Outer exercise' }] },
+          {
+            type: 'table',
+            content: [{
+              type: 'tableRow',
+              content: [{
+                type: 'tableCell',
+                content: [{
+                  type: 'orderedList',
+                  content: [
+                    { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Cell 1' }] }] },
+                    { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Cell 2' }] }] }
+                  ]
+                }]
+              }]
+            }]
+          }
+        ]
+      }]
+    }]
+  });
+  let cell2Pos = null;
+  ed.state.doc.descendants((n, pos) => { if (n.isText && n.text === 'Cell 2') cell2Pos = pos; });
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, cell2Pos)));
+  assert.equal(X.changeListLevel(ed.view, 1), true);
+  const outerItems = ed.getJSON().content[0].content;
+  assert.equal(outerItems.length, 1, 'outer list untouched');
+  const innerList = outerItems[0].content[1].content[0].content[0].content[0];
+  assert.equal(innerList.content.length, 1, 'Cell 2 nested under Cell 1 inside table cell');
+  assert.equal(innerList.content[0].content[1].type, 'orderedList');
+
+  // 4. Shift+Tab outside a list or table must be consumed (return true) so focus stays in editor
+  fresh();
+  ed.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Plain' }] }] });
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, 3)));
+  const shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+  const handled = ed.view.someProp('handleKeyDown', f => f(ed.view, shiftTab));
+  assert.equal(handled, true, 'Shift-Tab outside list is consumed by ProseMirror');
+  assert.equal(textOf(first()), 'Plain');
+});
+
+test('lists: preserve start/restart, post-sublist block order, clear stale sameLine, ghost-only ends, and rejoin b.cont', () => {
+  // 1. Block ordering after a sublist is preserved across changeListLevel
+  ed.commands.setContent({
+    type: 'doc',
+    content: [{
+      type: 'orderedList',
+      content: [
+        {
+          type: 'listItem',
+          content: [
+            { type: 'paragraph', content: [{ type: 'text', text: 'Intro' }] },
+            { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Sub' }] }] }] },
+            { type: 'paragraph', content: [{ type: 'text', text: 'After' }] }
+          ]
+        },
+        { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Second' }] }] }
+      ]
+    }]
+  });
+  let secondPos = null;
+  ed.state.doc.descendants((n, pos) => { if (n.isText && n.text === 'Second') secondPos = pos; });
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, secondPos)));
+  assert.equal(X.changeListLevel(ed.view, 1), true);
+  const firstLiKids = ed.getJSON().content[0].content[0].content;
+  assert.equal(firstLiKids[0].type, 'paragraph');
+  assert.equal(textOf(firstLiKids[0]), 'Intro');
+  assert.equal(firstLiKids[1].type, 'orderedList');
+  assert.equal(firstLiKids[2].type, 'paragraph');
+  assert.equal(textOf(firstLiKids[2]), 'After', 'post-sublist paragraph stayed after the sublist');
+
+  // 2. Preserves start/restart boundaries in nested lists during changeListLevel
+  ed.commands.setContent({
+    type: 'doc',
+    content: [{
+      type: 'orderedList',
+      content: [{
+        type: 'listItem',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'Outer' }] },
+          { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Sub1' }] }] }] },
+          {
+            type: 'orderedList', attrs: { start: 5, restart: true },
+            content: [
+              { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Sub5' }] }] },
+              { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Sub6' }] }] }
+            ]
+          }
+        ]
+      }]
+    }]
+  });
+  let sub6Pos = null;
+  ed.state.doc.descendants((n, pos) => { if (n.isText && n.text === 'Sub6') sub6Pos = pos; });
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, sub6Pos)));
+  assert.equal(X.changeListLevel(ed.view, 1), true);
+  const outerLi = ed.getJSON().content[0].content[0];
+  assert.equal(outerLi.content.length, 3, 'two nested orderedLists kept separate');
+  assert.equal(outerLi.content[2].attrs.start, 5, 'start=5 preserved');
+  assert.equal(outerLi.content[2].attrs.restart, true, 'restart=true preserved');
+  assert.equal(outerLi.content[2].attrs.cont, false, 'cont not set on restarted list');
+
+  // 3. Clearing stale sameLine when outdenting its sub-item removes the sublist
+  ed.commands.setContent({
+    type: 'doc',
+    content: [{
+      type: 'orderedList',
+      content: [{
+        type: 'listItem', attrs: { sameLine: true },
+        content: [
+          { type: 'paragraph' },
+          { type: 'orderedList', attrs: { numStyle: 'lower-alpha' }, content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Alpha' }] }] }] }
+        ]
+      }]
+    }]
+  });
+  let alphaPos = null;
+  ed.state.doc.descendants((n, pos) => { if (n.isText && n.text === 'Alpha') alphaPos = pos; });
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, alphaPos)));
+  assert.equal(X.changeListLevel(ed.view, -1), true);
+  assert.equal(ed.getJSON().content[0].content[0].attrs.sameLine, false, 'stale sameLine cleared after outdent');
+
+  // 4. Ghost-only orderedList does not reset ends[sty] for subsequent cont=true list
+  ed.commands.setContent({
+    type: 'doc',
+    content: [
+      {
+        type: 'orderedList',
+        content: [
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'One' }] }] },
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Two' }] }] }
+        ]
+      },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Sep' }] },
+      {
+        type: 'orderedList',
+        content: [{
+          type: 'listItem', attrs: { ghost: true },
+          content: [
+            { type: 'paragraph' },
+            { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Bullet' }] }] }] }
+          ]
+        }]
+      },
+      {
+        type: 'orderedList', attrs: { cont: true },
+        content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Three' }] }] }]
+      }
+    ]
+  });
+  const markers = [...document.getElementById('host').querySelectorAll('.lm')].map(m => m.textContent);
+  assert.ok(markers.includes('3.'), `expected continuation marker "3.", got ${JSON.stringify(markers)}`);
+
+  // 5. ListJoin rejoins adjacent compatible orderedLists when the second has cont=true (but not restart=true)
+  ed.commands.setContent({
+    type: 'doc',
+    content: [
+      { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'A' }] }] }] },
+      { type: 'orderedList', attrs: { cont: true }, content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'B' }] }] }] }
+    ]
+  });
+  ed.view.dispatch(ed.state.tr.insertText('!', 4));
+  assert.equal(ed.getJSON().content.length, 1, 'split cont=true continuation list rejoined');
+  assert.equal(ed.getJSON().content[0].content.length, 2);
+
+  // restart=true must still stay separate
+  ed.commands.setContent({
+    type: 'doc',
+    content: [
+      { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'A' }] }] }] },
+      { type: 'orderedList', attrs: { restart: true }, content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'B' }] }] }] }
+    ]
+  });
+  ed.view.dispatch(ed.state.tr.insertText('!', 4));
+  assert.equal(ed.getJSON().content.length, 2, 'restart=true list stays separate');
+});
+
+test('FontOverrides caches own-shade decorations across cursor moves and recomputes on doc changes', () => {
+  ed.commands.setContent({
+    type: 'doc',
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'Shaded', marks: [{ type: 'lineShade', attrs: { color: '#dbe9ee' } }] }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Plain' }] }
+    ]
+  });
+  const plugin = ed.state.plugins.find(p => p.spec.key && p.spec.key.key && p.spec.key.key.startsWith('fontOverridesOwnShade'));
+  assert.ok(plugin, 'fontOverridesOwnShade plugin registered');
+  const set1 = plugin.getState(ed.state);
+  assert.equal(set1.find().length, 1, 'one own-shade decoration');
+  // Selection-only transaction must reuse the exact same DecorationSet instance
+  ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, 2)));
+  const set2 = plugin.getState(ed.state);
+  assert.strictEqual(set2, set1, 'selection move reuses cached DecorationSet without rescanning');
+  // Doc change removing lineShade updates decorations
+  ed.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Plain' }] }] });
+  assert.equal(plugin.getState(ed.state).find().length, 0, 'doc change clears own-shade decoration');
 });

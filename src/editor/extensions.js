@@ -4,7 +4,7 @@ import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { layoutTabs } from '../tabs.js';
 import { numOrNull } from './shared.js';
-import { changeListLevel, deleteEmptyListItem } from './lists.js';
+import { changeListLevel, deleteEmptyListItem, listNestingDepth } from './lists.js';
 
 
 /* ------------------------------------------------------------------ */
@@ -296,14 +296,14 @@ export const TabNode = Node.create({
         const ed = this.editor;
         if (listDeeperThanTable(ed.state)) { changeListLevel(ed.view, -1); return true; }
         if (ed.isActive('table')) { ed.commands.goToNextCell(-1); return true; }
-        if (!ed.isActive('listItem')) return false;
-        changeListLevel(ed.view, -1); return true;
+        if (ed.isActive('listItem')) changeListLevel(ed.view, -1);
+        return true;
       },
       Enter: () => {
         const ed = this.editor, { $from, empty } = ed.state.selection;
         if (!empty || !ed.isActive('listItem') || $from.parent.content.size) return false;
         const li = $from.node($from.depth - 1);
-        if (!li || li.type.name !== 'listItem' || li.childCount !== 1 || $from.depth < 4) return false;   // top level: the usual (leaves the list)
+        if (!li || li.type.name !== 'listItem' || li.childCount !== 1 || listNestingDepth($from) < 2) return false;   // top level: the usual (leaves the list)
         return changeListLevel(ed.view, -1);
       },
       Backspace: () => {
@@ -349,17 +349,28 @@ export const FontOverrides = Extension.create({
   },
   addProseMirrorPlugins() {
     // a paragraph with its own line shading: its own colour wins over the style's shading (see shading.js)
-    return [new Plugin({ props: { decorations(state) {
-      const decos = [], type = state.schema.marks.lineShade;
-      if (!type) return null;
-      state.doc.descendants((n, pos) => {
+    const key = new PluginKey('fontOverridesOwnShade');
+    const build = (doc, schema) => {
+      const type = schema.marks.lineShade;
+      if (!type) return DecorationSet.empty;
+      const decos = [];
+      doc.descendants((n, pos) => {
         if (!n.isTextblock) return true;
-        let has = false; n.descendants(c => { if (!has && type.isInSet(c.marks)) has = true; return !has; });
+        let has = false;
+        n.descendants(c => { if (!has && type.isInSet(c.marks)) has = true; return !has; });
         if (has) decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'own-shade' }));
         return false;
       });
-      return decos.length ? DecorationSet.create(state.doc, decos) : null;
-    } } })];
+      return decos.length ? DecorationSet.create(doc, decos) : DecorationSet.empty;
+    };
+    return [new Plugin({
+      key,
+      state: {
+        init: (_, state) => build(state.doc, state.schema),
+        apply: (tr, old, _oldState, newState) => tr.docChanged ? build(newState.doc, newState.schema) : old
+      },
+      props: { decorations(state) { return key.getState(state); } }
+    })];
   }
 });
 

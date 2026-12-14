@@ -56,10 +56,62 @@ export function sheetHTML(i, n, tpl, title, g = geometry(tpl), x = g.sheetX(i), 
     + '</div>';
 }
 
+function imgSig(s) {
+  if (!s) return '';
+  const n = s.length;
+  if (n <= 128) return s;
+  let h = 2166136261 ^ n;
+  const step = Math.max(1, Math.floor(n / 32));
+  for (let i = 0; i < n; i += step) {
+    h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    if (i + 1 < n) h = Math.imul(h ^ s.charCodeAt(i + 1), 16777619);
+  }
+  return `${n}:${s.slice(0, 32)}:${s.slice(n >> 1, (n >> 1) + 16)}:${s.slice(-32)}:${(h >>> 0).toString(36)}`;
+}
+
+/** Lightweight structural cache key for renderSheets (avoids JSON.stringify on multi-MB base64 images). */
+export function sheetsCacheKey(n, tpl, title) {
+  const m = tpl.margins || {};
+  const w = tpl.wm || {};
+  const slotImgs = kind => {
+    const k = tpl[kind] || {};
+    return ['odd', 'even', 'first'].map(v => {
+      const im = (k[v] && k[v].img) || {};
+      return ['l', 'c', 'r'].map(p => im[p] && im[p].src ? `${+im[p].h || 10}:${imgSig(im[p].src)}` : '').join(',');
+    }).join('|');
+  };
+  const hfSig = ['header', 'footer'].map(kind => {
+    const k = HF[kind] || {};
+    return ['odd', 'even', 'first'].map(v => {
+      const c = k[v] || {};
+      return ['l', 'c', 'r'].map(p => c[p] || '').join('\x1f');
+    }).join('\x1e');
+  }).join('\x1d');
+  const rangesSig = (tpl.hfRanges || []).map(r => r ? `${r.from ?? ''}|${r.to ?? ''}|${r.par ?? ''}|${r.l ?? ''}|${r.c ?? ''}|${r.r ?? ''}` : '').join('\x1e');
+  return [
+    n, PAGE0, title ?? '',
+    tpl.page, tpl.pageW, tpl.pageH,
+    m.top, m.bottom, m.left, m.right,
+    tpl.gutter, tpl.mirror ? 1 : 0, tpl.startPage,
+    tpl.oddEven ? 1 : 0, tpl.firstDiff ? 1 : 0,
+    tpl.hfLeft, tpl.hfRight, tpl.hfMid,
+    tpl.headerDist, tpl.footerDist,
+    tpl.headerSize, tpl.footerSize,
+    tpl.headerColor, tpl.footerColor,
+    tpl.headerFont, tpl.footerFont,
+    tpl.headerLine ? 1 : 0, tpl.footerLine ? 1 : 0,
+    w.type, w.text, w.size, w.opacity, w.angle, w.color, w.imgWidth, w.imgAngle, imgSig(w.img),
+    slotImgs('header'), slotImgs('footer'),
+    rangesSig, hfSig
+  ].join('\x1c');
+}
+
 let lastKey = '';
+let lastContainer = null;
 export function renderSheets(container, n, tpl, title, force) {
-  const key = JSON.stringify([n, tpl, title, HF]);
-  if (!force && key === lastKey) return;
+  const key = sheetsCacheKey(n, tpl, title);
+  if (!force && container === lastContainer && key === lastKey) return;
+  lastContainer = container;
   lastKey = key;
   const g = geometry(tpl);
   let out = '';

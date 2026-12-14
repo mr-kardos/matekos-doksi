@@ -14,10 +14,11 @@ const server = await createServer({ server: { middlewareMode: true }, appType: '
 after(() => server.close());
 
 const { drawMarks } = await server.ssrLoadModule('/src/marks.js');
-const { sheetHTML } = await server.ssrLoadModule('/src/pages.js');
+const { sheetHTML, renderSheets, sheetsCacheKey, setHfHTML, setFirstPage } = await server.ssrLoadModule('/src/pages.js');
 const { drawShadeBands } = await server.ssrLoadModule('/src/shading.js');
 const { DEFAULT_TPL, normalizeTpl, geometry, MM } = await server.ssrLoadModule('/src/template.js');
-const { restartPos, measure } = await server.ssrLoadModule('/src/editor/pagination.js');
+const { restartPos, measure, firstMisplaced, pgKey, Pagination } = await server.ssrLoadModule('/src/editor/pagination.js');
+const { Decoration, DecorationSet } = await server.ssrLoadModule('@tiptap/pm/view');
 const { computeWrapShift } = await server.ssrLoadModule('/src/editor/pictures.js');
 const X = await server.ssrLoadModule('/src/editor/extensions.js');
 const { Editor } = await server.ssrLoadModule('@tiptap/core');
@@ -484,4 +485,255 @@ test('marks.js applies selected fill (.sel), orange diff (.diff) for non-0.8cm i
   assert.ok(inds[1].classList.contains('mk-sel'), 'selected paragraph label has .mk-sel');
   const devs = layer.querySelector('.mk-devs');
   assert.ok(devs && devs.classList.contains('mk-sel'), 'selected paragraph deviation badge has .mk-sel');
+});
+
+test('pages.js renderSheets uses lightweight structural cache key without serializing full base64 images', () => {
+  const bigPrefix = 'data:image/png;base64,' + 'A'.repeat(200000);
+  const imgA = bigPrefix + 'X' + 'B'.repeat(200000);
+  const imgB = bigPrefix + 'Y' + 'B'.repeat(200000); // exact same length & prefix/suffix, different middle!
+  const tpl1 = normalizeTpl({ ...DEFAULT_TPL, wm: { ...DEFAULT_TPL.wm, type: 'image', img: imgA } });
+  const tpl2 = normalizeTpl({ ...DEFAULT_TPL, wm: { ...DEFAULT_TPL.wm, type: 'image', img: imgB } });
+
+  const key1 = sheetsCacheKey(2, tpl1, 'Teszt');
+  const key2 = sheetsCacheKey(2, tpl2, 'Teszt');
+  assert.ok(key1.length < 2000, `cache key must stay compact (got ${key1.length} chars for 400KB image)`);
+  assert.notEqual(key1, key2, 'distinct images of equal length & prefix produce distinct cache keys');
+
+  const container = document.createElement('div');
+  setFirstPage(1);
+  setHfHTML({});
+  renderSheets(container, 2, tpl1, 'Teszt');
+  const firstPageEl = container.firstElementChild;
+  assert.ok(firstPageEl, 'sheets rendered');
+  // Re-calling with identical inputs skips DOM replacement
+  renderSheets(container, 2, tpl1, 'Teszt');
+  assert.strictEqual(container.firstElementChild, firstPageEl, 'cache hit preserves existing DOM nodes');
+  // Changing watermark image invalidates cache and re-renders
+  renderSheets(container, 2, tpl2, 'Teszt');
+  assert.notStrictEqual(container.firstElementChild, firstPageEl, 'image change invalidates cache');
+  // Changing first page invalidates cache
+  const beforePage0 = container.firstElementChild;
+  setFirstPage(5);
+  renderSheets(container, 2, tpl2, 'Teszt');
+  assert.notStrictEqual(container.firstElementChild, beforePage0, 'firstPage change invalidates cache');
+  setFirstPage(1);
+});
+
+test('pagination fixes: posAtCoords line-0 guard, tall bordered row, keepRun before splittable table, near-bottom pageBreak, firstMisplaced r-spacers, and listener cleanup', () => {
+  const tpl = normalizeTpl(DEFAULT_TPL);
+  const g = geometry(tpl);
+  const contentH = g.H - g.mt - g.mb;
+
+  // 1. posAtCoords returning line-0 start (pos + 1) on line kb > 0 must NOT insert spacer at pos + 1; falls back to end of line kb - 1
+  {
+    const ed = new Editor({
+      element: document.getElementById('host'),
+      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'First line Second line' }] }] },
+      extensions: [StarterKit.configure({ trailingNode: false }), X.ParaFormat]
+    });
+    const view = ed.view;
+    view.dom.getBoundingClientRect = () => rect(0, 0, g.colW, contentH * 1.4);
+    const pDom = view.nodeDOM(0);
+    pDom.getBoundingClientRect = () => rect(0, 0, g.colW, contentH * 1.3);
+    pDom.style.fontSize = '16px';
+    pDom.style.lineHeight = '20px';
+    const orig = Range.prototype.getClientRects;
+    Range.prototype.getClientRects = () => [
+      rect(0, 0, 200, contentH * 0.65),
+      rect(0, contentH * 0.65, 200, contentH * 0.65)
+    ];
+    // Simulate Chrome caretRangeFromPoint bug on inline atom at start of line 1:
+    // left edge of line 1 returns pos + 1 (1), while right edge of line 0 returns 12
+    view.posAtCoords = ({ left, top }) => {
+      if (top < contentH * 0.65) return left > 150 ? { pos: 12 } : { pos: 1 };
+      return { pos: 1 }; // buggy line-0 start returned for line 1 left edge!
+    };
+    const res = measure(view, tpl, 1, 0);
+    Range.prototype.getClientRects = orig;
+    const inlineSpacers = res.decos.filter(d => d.spec && d.spec.key && d.spec.key.startsWith('i'));
+    assert.equal(inlineSpacers.length, 1, 'inline spacer inserted via line 0 right-edge fallback');
+    assert.equal(inlineSpacers[0].from, 12, 'inline spacer placed at line 1 start (12), NOT line 0 start (1)');
+    ed.destroy();
+  }
+
+  // 2. Tall bordered/shaded row (> contentH) starting partway down page 0 is pushed cleanly to page 1 without splitRow
+  {
+    const ed = new Editor({
+      element: document.getElementById('host'),
+      content: {
+        type: 'doc',
+        content: [{
+          type: 'table',
+          content: [{
+            type: 'tableRow',
+            content: [{
+              type: 'tableCell',
+              attrs: { borderWidth: 1, background: '#eef5f7' },
+              content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Tall bordered cell' }] }]
+            }]
+          }]
+        }]
+      },
+      extensions: [StarterKit.configure({ trailingNode: false }), X.KvTable, X.KvTableRow, X.KvTableHeader, X.KvTableCell]
+    });
+    const view = ed.view;
+    view.dom.getBoundingClientRect = () => rect(0, 0, g.colW, g.P * 3);
+    const wrap = view.nodeDOM(0);
+    const trDom = view.nodeDOM(1);
+    const rowH = contentH + 80;
+    wrap.getBoundingClientRect = () => rect(0, 120, g.colW, rowH);
+    trDom.getBoundingClientRect = () => rect(0, 120, g.colW, rowH);
+    const res = measure(view, tpl, 1, 0);
+    const blockSpacers = res.decos.filter(d => d.spec && d.spec.key && d.spec.key.startsWith('b'));
+    assert.equal(blockSpacers.length, 1, 'one blockSpacer pushes the table to page 1');
+    assert.equal(blockSpacers[0].from, 0, 'spacer is before the table (pos 0), NOT inside the bordered cell');
+    ed.destroy();
+  }
+
+  // 3. keepRun heading before a splittable 2-column table moves together with the table when row 0 has no room on page 0
+  {
+    const ed = new Editor({
+      element: document.getElementById('host'),
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '1. Feladat' }] },
+          {
+            type: 'table',
+            content: [{
+              type: 'tableRow',
+              content: [
+                { type: 'tableCell', attrs: { borderWidth: 0 }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Bal' }] }] },
+                { type: 'tableCell', attrs: { borderWidth: 0 }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Jobb' }] }] }
+              ]
+            }]
+          }
+        ]
+      },
+      extensions: [StarterKit.configure({ trailingNode: false }), X.ParaFormat, X.KvTable, X.KvTableRow, X.KvTableHeader, X.KvTableCell]
+    });
+    const view = ed.view;
+    view.dom.getBoundingClientRect = () => rect(0, 0, g.colW, g.P * 2);
+    const h2Pos = 0;
+    const tblPos = ed.state.doc.child(0).nodeSize;
+    const trPos = tblPos + 1;
+    const td1Pos = trPos + 1;
+    const p1Pos = td1Pos + 1;
+    const td2Pos = td1Pos + ed.state.doc.child(1).firstChild.child(0).nodeSize;
+    const p2Pos = td2Pos + 1;
+    const h2Top = contentH - 34;
+    const tblTop = contentH - 10; // only 10px left on page 0: cells' 24px paragraphs cannot fit
+    view.nodeDOM(h2Pos).getBoundingClientRect = () => rect(0, h2Top, g.colW, 24);
+    view.nodeDOM(h2Pos).style.lineHeight = '24px';
+    view.nodeDOM(tblPos).getBoundingClientRect = () => rect(0, tblTop, g.colW, 60);
+    view.nodeDOM(trPos).getBoundingClientRect = () => rect(0, tblTop, g.colW, 60);
+    view.nodeDOM(td1Pos).getBoundingClientRect = () => rect(0, tblTop, g.colW / 2, 60);
+    view.nodeDOM(td2Pos).getBoundingClientRect = () => rect(g.colW / 2, tblTop, g.colW / 2, 60);
+    view.nodeDOM(p1Pos).getBoundingClientRect = () => rect(0, tblTop, g.colW / 2, 24);
+    view.nodeDOM(p1Pos).style.lineHeight = '24px';
+    view.nodeDOM(p2Pos).getBoundingClientRect = () => rect(g.colW / 2, tblTop, g.colW / 2, 24);
+    view.nodeDOM(p2Pos).style.lineHeight = '24px';
+    const orig = Range.prototype.getClientRects;
+    Range.prototype.getClientRects = () => [];
+    const res = measure(view, tpl, 1, 0);
+    Range.prototype.getClientRects = orig;
+    const blockSpacers = res.decos.filter(d => d.spec && d.spec.key && d.spec.key.startsWith('b'));
+    assert.equal(blockSpacers.length, 1, 'single blockSpacer moves heading + splittable table together');
+    assert.equal(blockSpacers[0].from, h2Pos, 'spacer placed before heading (pos 0), keeping keepRun intact');
+    ed.destroy();
+  }
+
+  // 4. Near-bottom pageBreak spilling past g.P must NOT create an empty blank page
+  {
+    const ed = new Editor({
+      element: document.getElementById('host'),
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'Oldal 1 vége' }] },
+          { type: 'pageBreak' },
+          { type: 'paragraph', content: [{ type: 'text', text: 'Oldal 2 eleje' }] }
+        ]
+      },
+      extensions: [StarterKit.configure({ trailingNode: false }), X.PageBreak, X.ParaFormat]
+    });
+    const view = ed.view;
+    view.dom.getBoundingClientRect = () => rect(0, 0, g.colW, g.P * 3);
+    const p1Pos = 0;
+    const pbPos = ed.state.doc.child(0).nodeSize;
+    const p2Pos = pbPos + ed.state.doc.child(1).nodeSize;
+    // Paragraph 1 ends near bottom of page 0; pageBreak's bottom spills slightly past g.P into page 1's top margin
+    view.nodeDOM(p1Pos).getBoundingClientRect = () => rect(0, contentH - 22, g.colW, 20);
+    view.nodeDOM(p1Pos).style.lineHeight = '20px';
+    const pbTop = contentH - 2;
+    const pbBot = g.P - g.mt + 10; // Y(pbBot) = g.P + 10 (inside page 1's header zone!)
+    view.nodeDOM(pbPos).getBoundingClientRect = () => rect(0, pbTop, g.colW, pbBot - pbTop);
+    view.nodeDOM(p2Pos).getBoundingClientRect = () => rect(0, pbBot, g.colW, 20);
+    view.nodeDOM(p2Pos).style.lineHeight = '20px';
+    const orig = Range.prototype.getClientRects;
+    Range.prototype.getClientRects = () => [];
+    const res = measure(view, tpl, 1, 0);
+    Range.prototype.getClientRects = orig;
+    assert.equal(res.pages, 2, 'near-bottom pageBreak yields 2 pages, NOT 3 with a blank page');
+    ed.destroy();
+  }
+
+  // 5. firstMisplaced detects drifted 'r' table row spacers
+  {
+    const ed = new Editor({
+      element: document.getElementById('host'),
+      content: {
+        type: 'doc',
+        content: [{
+          type: 'table',
+          content: [
+            { type: 'tableRow', content: [{ type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'R1' }] }] }] },
+            { type: 'tableRow', content: [{ type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'R2' }] }] }] }
+          ]
+        }]
+      },
+      extensions: [
+        StarterKit.configure({ trailingNode: false }),
+        X.KvTable, X.KvTableRow, X.KvTableHeader, X.KvTableCell,
+        Pagination.configure({ getTpl: null, getScale: () => 1 })
+      ]
+    });
+    const view = ed.view;
+    view.dom.getBoundingClientRect = () => rect(0, 0, g.colW, g.P * 2);
+    const r1Pos = 1 + ed.state.doc.firstChild.child(0).nodeSize;
+    const deco = Decoration.widget(r1Pos, () => document.createElement('tr'), { side: -1, key: 'r' + r1Pos + ':100.0', ignoreSelection: true });
+    view.dispatch(view.state.tr.setMeta(pgKey, DecorationSet.create(view.state.doc, [deco])));
+    // Misplaced: row 1 sits 25px below contentTop(1)
+    view.nodeDOM(r1Pos).getBoundingClientRect = () => rect(0, g.P + 25, g.colW, 30);
+    assert.equal(firstMisplaced(view, tpl, 1), r1Pos, 'firstMisplaced detects misplaced r-spacer');
+    // Aligned: row 1 sits right at contentTop(1) (Y = g.P + g.mt -> clientTop = g.P)
+    view.nodeDOM(r1Pos).getBoundingClientRect = () => rect(0, g.P, g.colW, 30);
+    assert.equal(firstMisplaced(view, tpl, 1), null, 'firstMisplaced returns null when r-spacer is aligned');
+    ed.destroy();
+  }
+
+  // 6. Pagination.destroy() removes the kv-relayout event listener from view.dom
+  {
+    let added = null, removed = null;
+    const origAdd = HTMLElement.prototype.addEventListener;
+    const origRem = HTMLElement.prototype.removeEventListener;
+    HTMLElement.prototype.addEventListener = function (type, fn, opts) {
+      if (type === 'kv-relayout') added = fn;
+      return origAdd.call(this, type, fn, opts);
+    };
+    HTMLElement.prototype.removeEventListener = function (type, fn, opts) {
+      if (type === 'kv-relayout') removed = fn;
+      return origRem.call(this, type, fn, opts);
+    };
+    const ed = new Editor({
+      element: document.getElementById('host'),
+      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Test' }] }] },
+      extensions: [StarterKit.configure({ trailingNode: false }), Pagination.configure({ getTpl: null, getScale: () => 1 })]
+    });
+    assert.ok(typeof added === 'function', 'kv-relayout listener registered');
+    ed.destroy();
+    HTMLElement.prototype.addEventListener = origAdd;
+    HTMLElement.prototype.removeEventListener = origRem;
+    assert.strictEqual(removed, added, 'destroy() removes the exact kv-relayout listener');
+  }
 });

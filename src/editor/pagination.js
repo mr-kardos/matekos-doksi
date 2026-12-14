@@ -57,11 +57,12 @@ function lineBoxes(dom, Y, LH, scale = 1, erTop = 0, mt = 0) {
     if (L && mid >= L.top - mergeTol && mid <= L.bottom + mergeTol) {
       L.top = Math.min(L.top, r.top); L.bottom = Math.max(L.bottom, r.bottom);
       L.left = Math.min(L.left, r.left);
+      L.right = Math.max(L.right, r.left + r.width);
       if (r.text) { L.tTop = Math.min(L.tTop, r.top); L.tBot = Math.max(L.tBot, r.bottom); }
       else { L.oTop = Math.min(L.oTop, r.top); L.oBot = Math.max(L.oBot, r.bottom); }
     } else {
       lines.push({
-        top: r.top, bottom: r.bottom, left: r.left, cy: r.cy,
+        top: r.top, bottom: r.bottom, left: r.left, right: r.left + r.width, cy: r.cy,
         tTop: r.text ? r.top : Infinity, tBot: r.text ? r.bottom : -Infinity,
         oTop: r.text ? Infinity : r.top, oBot: r.text ? -Infinity : r.bottom
       });
@@ -96,7 +97,7 @@ function lineBoxes(dom, Y, LH, scale = 1, erTop = 0, mt = 0) {
       boxBottom = Math.max(boxTop + LH, L.bottom);
     }
     const cy = erTop + ((boxTop + boxBottom) / 2 - mt) * scale;
-    return { top: boxTop, bottom: boxBottom, cx: Number.isFinite(L.left) ? L.left : null, cy };
+    return { top: boxTop, bottom: boxBottom, cx: Number.isFinite(L.left) ? L.left : null, rx: Number.isFinite(L.right) ? L.right : null, cy };
   });
 }
 
@@ -170,7 +171,7 @@ export function measure(view, tpl, scale, startPos = 0) {
     let lines = lineBoxes(dom, Y, LH, scale, er.top, g.mt);
     if (!lines.length) {
       const pt = parseFloat(cs.paddingTop) || 0;
-      lines = [{ top: blockTop + pt, bottom: blockTop + pt + LH, cx: null, cy: null }];
+      lines = [{ top: blockTop + pt, bottom: blockTop + pt + LH, cx: null, rx: null, cy: null }];
     }
     // clamp minor subpixel / descender overhang on the last line to the paragraph's actual content bottom
     const padB = parseFloat(cs.paddingBottom) || 0;
@@ -218,15 +219,27 @@ export function measure(view, tpl, scale, startPos = 0) {
           const h = dest - tk;
           let lpos = null;
           if (Lk.cx != null) {
-            const hit = view.posAtCoords({ left: Lk.cx + 0.5 * scale, top: Lk.cy })
-              || view.posAtCoords({ left: Lk.cx + 2 * scale, top: Lk.cy });
-            if (hit) lpos = hit.pos;
-            if (lpos != null && (lpos <= pos || lpos >= pos + node.nodeSize - 1)) {
-              const hit2 = view.posAtCoords({ left: Lk.cx + 2 * scale, top: Lk.cy });
-              if (hit2 && hit2.pos > pos && hit2.pos < pos + node.nodeSize - 1) lpos = hit2.pos;
+            const maxPos = pos + node.nodeSize - 1;
+            let minPos = pos + 1;
+            const prevL = lines[kb - 1];
+            const l0 = lines[0] && lines[0].cx != null ? view.posAtCoords({ left: lines[0].cx + 0.5 * scale, top: lines[0].cy }) : null;
+            if (prevL) {
+              const pStart = prevL.cx != null ? view.posAtCoords({ left: prevL.cx + 0.5 * scale, top: prevL.cy }) : null;
+              const pEnd = prevL.rx != null ? view.posAtCoords({ left: prevL.rx - 0.5 * scale, top: prevL.cy }) : null;
+              const monotonic = !l0 || l0.pos <= pos + 1 || (pStart && l0.pos < pStart.pos) || (pEnd && l0.pos < pEnd.pos);
+              if (monotonic) {
+                if (kb >= 2 && pStart && pStart.pos > minPos && pStart.pos < maxPos) minPos = pStart.pos;
+                if (pEnd && pEnd.pos - 1 > minPos && pEnd.pos < maxPos) minPos = pEnd.pos - 1;
+              }
+            }
+            const okPos = hit => hit && hit.pos > minPos && hit.pos < maxPos ? hit.pos : null;
+            lpos = okPos(view.posAtCoords({ left: Lk.cx + 0.5 * scale, top: Lk.cy }))
+              ?? okPos(view.posAtCoords({ left: Lk.cx + 2 * scale, top: Lk.cy }));
+            if (lpos == null && prevL && prevL.rx != null) {
+              lpos = okPos(view.posAtCoords({ left: prevL.rx + 0.5 * scale, top: prevL.cy }));
             }
           }
-          if (h > 0.5 && lpos != null && lpos > pos && lpos < pos + node.nodeSize - 1) {
+          if (h > 0.5 && lpos != null) {
             inlineSpacer(lpos, h);
             if (node.attrs.shade) bands.push([Lk.top - blockTop + localShift, h]);
             shift += h; localShift += h;
@@ -254,9 +267,23 @@ export function measure(view, tpl, scale, startPos = 0) {
 
   /* A table row that may break across pages: its cells' contents are laid out one by one, each with its own page
      breaks inside the cell (as the text outside tables); the row grows by what its fullest cell needs. Only rows
-     without borders and fill (e.g. "Két hasáb"), so that no border or colour runs over the gap between the pages –
-     and rows taller than a whole page, which could not fit anywhere. */
+     without borders and fill (e.g. "Két hasáb"), so that no border or colour runs over the gap between the pages. */
   const splittableRow = row => { let ok = true; row.forEach(c => { if (c.attrs.borderWidth !== 0 || c.attrs.background) ok = false; }); return ok; };
+  const allCellsPushed = (row, rpos, fromIdx) => {
+    let anyCell = false, pushed = true;
+    row.forEach((cell, coff) => {
+      if (!cell.childCount) return;
+      anyCell = true;
+      const firstPos = rpos + 1 + coff + 1;
+      let hit = false;
+      for (let j = fromIdx; j < decos.length; j++) {
+        const d = decos[j];
+        if (d.from === firstPos && d.spec && d.spec.key && d.spec.key[0] === 'b') { hit = true; break; }
+      }
+      if (!hit) pushed = false;
+    });
+    return anyCell && pushed;
+  };
   const splitRow = (row, rpos, rowBottom) => {
     const base = shift, saved = { last, keepRun };
     let grow = 0;
@@ -308,15 +335,48 @@ export function measure(view, tpl, scale, startPos = 0) {
         const h = cTop - (tTop + shift);
         if (h > 0.5) { blockSpacer(target, h); shift += h; t = Y(r0.top) + shift; b = Y(r1.bottom) + shift; p = pageOf(t); cTop = g.contentTop(p); cBot = g.contentBottom(p); }
       }
-      // a single row reaching over the bottom of the page that may break: it goes on to the next page inside its cells
-      if (grp.length === 1 && t >= cTop - 0.5 && t < cBot - 0.5 && b > cBot + 0.5 && (splittableRow(first.row) || (b - t) > contentH)) {
+      const canSplit = grp.length === 1 && splittableRow(first.row);
+      const tall = (b - t) > contentH;
+      // a single borderless/unshaded row reaching over the bottom of the page may break inside its cells
+      if (canSplit && t >= cTop - 0.5 && t < cBot - 0.5 && b > cBot + 0.5) {
+        const savedLen = decos.length, savedShift = shift, savedMax = maxBottom;
+        const savedKeep = keepRun, savedLast = last;
         splitRow(first.row, first.rpos, Y(r1.bottom));
+        if (first.i === 0 && savedKeep.length && allCellsPushed(first.row, first.rpos, savedLen)) {
+          const tblPage = pageOf(tTop + savedShift);
+          let hasMovableKeep = false;
+          for (let j = savedKeep.length - 1; j >= 0; j--) {
+            const bk = savedKeep[j];
+            if (bk.page !== tblPage || bk.atTop) break;
+            hasMovableKeep = true;
+          }
+          if (hasMovableKeep) {
+            decos.length = savedLen; shift = savedShift; maxBottom = savedMax;
+            keepRun = savedKeep; last = savedLast;
+            pushBlock(target, tTop, tblPage);
+            t = Y(r0.top) + shift; b = Y(r1.bottom) + shift;
+            p = pageOf(t); cTop = g.contentTop(p); cBot = g.contentBottom(p);
+            if (t >= cTop - 0.5 && t < cBot - 0.5 && b > cBot + 0.5) {
+              splitRow(first.row, first.rpos, Y(r1.bottom));
+            }
+          }
+        }
         maxBottom = Math.max(maxBottom, Y(r1.bottom) + shift);
         continue;
       }
-      if (t < cTop - 0.5 || (b > cBot + 0.5 && (b - t) <= contentH) || t >= cBot - 0.5) {
-        if (first.i === 0) { pushBlock(target, tTop, pageOf(tTop + shift)); }
-        else {
+      if (t < cTop - 0.5 || (b > cBot + 0.5 && (!tall || t > cTop + EPS)) || t >= cBot - 0.5) {
+        if (first.i === 0) {
+          const before = shift;
+          pushBlock(target, tTop, pageOf(tTop + shift));
+          if (shift > before) {
+            t = Y(r0.top) + shift; b = Y(r1.bottom) + shift;
+            p = pageOf(t); cTop = g.contentTop(p); cBot = g.contentBottom(p);
+            if (b > cBot + 0.5 && t > cTop + EPS) {
+              if (canSplit) splitRow(first.row, first.rpos, Y(r1.bottom));
+              else if ((b - t) <= contentH) pushBlock(target, tTop, pageOf(tTop + shift));
+            }
+          }
+        } else {
           const dest = t < cTop - 0.5 ? cTop : g.contentTop(p + 1);
           const h = dest - t;
           if (h > 0.5) { rowSpacer(first.rpos, Math.max(1, cols), h); shift += h; }
@@ -338,9 +398,12 @@ export function measure(view, tpl, scale, startPos = 0) {
       const d = view.nodeDOM(pos);
       if (d) {
         const bot = Y(d.getBoundingClientRect().bottom) + shift;
-        const h = g.contentTop(pageOf(bot - 0.5) + 1) - bot;
-        if (h > 0.5 && pos + node.nodeSize < view.state.doc.content.size) { blockSpacer(pos + node.nodeSize, h); shift += h; }
-        maxBottom = Math.max(maxBottom, bot);
+        const prevPage = pageOf(Math.max(g.mt, maxBottom) - 0.5);
+        const targetPage = Math.min(pageOf(bot - 0.5), prevPage) + 1;
+        const h = g.contentTop(targetPage) - bot;
+        const hasNext = pos + node.nodeSize < view.state.doc.content.size;
+        if (h > 0.5 && hasNext) { blockSpacer(pos + node.nodeSize, h); shift += h; }
+        maxBottom = Math.max(maxBottom, hasNext ? Math.max(bot, g.contentTop(targetPage)) : Math.min(bot, g.contentBottom(prevPage)));
         last = null; keepRun = [];
       }
       return;
@@ -377,10 +440,10 @@ export function firstMisplaced(view, tpl, scale) {
   if (!set) return null;
   for (const d of set.find()) {
     const k = d.spec && d.spec.key;
-    if (!k || (k[0] !== 'b' && k[0] !== 'i')) continue;
+    if (!k || (k[0] !== 'b' && k[0] !== 'i' && k[0] !== 'r')) continue;
     let top = null, want = null;
     try {
-      if (k[0] === 'b') {                                      // a block moved to the next page: its top at the text area's top
+      if (k[0] === 'b' || k[0] === 'r') {                      // a block or table row moved to the next page: its top at the text area's top
         const n = view.nodeDOM(d.from); if (!n || !n.getBoundingClientRect) continue;
         top = Y(n.getBoundingClientRect().top); want = g.contentTop(pageOf(top + 1));
       } else {                                                 // a line moved to the next page: its line box at the top
@@ -445,7 +508,8 @@ export const Pagination = Extension.create({
         const schedule = (d = 120) => { clearTimeout(timer); timer = setTimeout(() => run(view), d); };
         storage.relayout = (d = 0) => { full = true; schedule(d); };
         storage.relayoutNow = () => { full = true; clearTimeout(timer); run(view); };
-        view.dom.addEventListener('kv-relayout', () => { full = true; schedule(20); });
+        const onRelayout = () => { full = true; schedule(20); };
+        view.dom.addEventListener('kv-relayout', onRelayout);
         schedule(0);
         return {
           update(v, prev) {
@@ -454,7 +518,7 @@ export const Pagination = Extension.create({
             if (at != null) dirtyFrom = Math.min(dirtyFrom, at);     // positions before it are the same in both documents
             schedule();
           },
-          destroy() { clearTimeout(timer); }
+          destroy() { clearTimeout(timer); view.dom.removeEventListener('kv-relayout', onRelayout); }
         };
       }
     })];

@@ -81,7 +81,7 @@ export const ListMarkers = Extension.create({
             const ordered = child.type.name === 'orderedList';
             const sty = child.attrs.numStyle || listDefaults.num;
             const start = ordered ? (child.attrs.cont ? (ends[sty] ?? 0) + 1 : (child.attrs.start ?? 1)) : 1;
-            if (ordered) { let n = 0; child.forEach(it => { if (!it.attrs.ghost) n++; }); ends[sty] = start + n - 1; }
+            if (ordered) { let n = 0; child.forEach(it => { if (!it.attrs.ghost) n++; }); if (n > 0) ends[sty] = start + n - 1; }
             let real = -1;                           // holder items are not counted
             child.forEach((item, ioff) => {
               if (!item.attrs.ghost) real++;
@@ -172,26 +172,26 @@ export const ListItemAttrs = Extension.create({
       && $p.node($p.depth - 1).type.name === 'listItem' && !!$p.node($p.depth - 1).attrs.ghost && $p.index($p.depth - 1) === 0;
     return [new Plugin({
       appendTransaction(trs, oldState, state) {
-        let tr = null;
         if (trs.some(t => t.docChanged)) {
+          let docTr = null;
           state.doc.descendants((n, pos) => {
             if (n.type.name === 'listItem' && n.attrs.ghost && n.firstChild && n.firstChild.content.size > 0) {
-              if (!tr) tr = state.tr;
-              tr.setNodeMarkup(pos, undefined, { ...n.attrs, ghost: false });
+              if (!docTr) docTr = state.tr;
+              docTr.setNodeMarkup(pos, undefined, { ...n.attrs, ghost: false });
             }
           });
+          if (docTr) return docTr;
         }
-        const st = tr ? state.apply(tr) : state;
-        const sel = st.selection;
+        const sel = state.selection;
         if (sel.empty && sel instanceof TextSelection && isEmptyGhostPara(sel.$from)) {
           const forward = sel.from >= oldState.selection.from;
           const tryDir = dir => {
             let cur = sel;
             for (let step = 0; step < 10; step++) {
               const $f = cur.$from;
-              const edge = dir > 0 ? Math.min(st.doc.content.size, $f.after($f.depth)) : Math.max(0, $f.before($f.depth - 1));
+              const edge = dir > 0 ? Math.min(state.doc.content.size, $f.after($f.depth)) : Math.max(0, $f.before($f.depth - 1));
               let cand = null;
-              try { cand = TextSelection.near(st.doc.resolve(edge), dir); } catch (e) { return null; }
+              try { cand = TextSelection.near(state.doc.resolve(edge), dir); } catch (e) { return null; }
               if (!cand || cand.from === cur.from) return null;
               if (!isEmptyGhostPara(cand.$from)) return cand;
               cur = cand;
@@ -200,23 +200,55 @@ export const ListItemAttrs = Extension.create({
           };
           const next = tryDir(forward ? 1 : -1) || tryDir(forward ? -1 : 1);
           if (next && next.from !== sel.from) {
-            if (!tr) tr = state.tr;
-            tr.setSelection(next).setMeta('addToHistory', false);
+            return state.tr.setSelection(next).setMeta('addToHistory', false);
           }
         }
-        return tr;
+        return null;
       }
     })];
   }
 });
 const isList = n => n && (n.type.name === 'bulletList' || n.type.name === 'orderedList');
+const isTableCell = n => n && (n.type.name === 'tableCell' || n.type.name === 'tableHeader');
+/** Depth of the outermost list enclosing $pos within its nearest table cell (or document root). Returns 0 if not in a list. */
+export function outerListDepth($pos) {
+  let stop = 0;
+  for (let d = $pos.depth; d > 0; d--) {
+    if (isTableCell($pos.node(d))) { stop = d; break; }
+  }
+  for (let d = stop + 1; d <= $pos.depth; d++) {
+    if (isList($pos.node(d))) return d;
+  }
+  return 0;
+}
+/** Number of enclosing list ancestors around $pos, stopping at any tableCell / tableHeader boundary. */
+export function listNestingDepth($pos) {
+  let count = 0;
+  for (let d = $pos.depth; d > 0; d--) {
+    const n = $pos.node(d);
+    if (isTableCell(n)) break;
+    if (isList(n)) count++;
+  }
+  return count;
+}
 function flatten(list, level, out, pos) {
   list.forEach((li, off) => {
-    const liPos = pos + 1 + off, content = [], subs = [];
+    const liPos = pos + 1 + off, content = [], tail = [], subs = [], tailRanges = [];
     const contentStart = liPos + 1;
-    li.forEach((c, o) => { if (isList(c)) subs.push([c, liPos + 1 + o]); else content.push(c); });
-    if (!li.attrs.ghost) out.push({ level, type: list.type, attrs: list.attrs, itemAttrs: li.attrs, content, from: liPos, start: contentStart,
-      end: subs.length ? subs[0][1] : liPos + li.nodeSize - 1 });
+    let seenSub = false;
+    li.forEach((c, o) => {
+      const cp = liPos + 1 + o;
+      if (isList(c)) { seenSub = true; subs.push([c, cp]); }
+      else if (seenSub) { tail.push(c); tailRanges.push([cp, cp + c.nodeSize]); }
+      else content.push(c);
+    });
+    if (!li.attrs.ghost) {
+      out.push({
+        level, type: list.type, attrs: list.attrs, listRef: list, itemAttrs: li.attrs,
+        content, tail, tailRanges, from: liPos, start: contentStart,
+        end: subs.length ? subs[0][1] : liPos + li.nodeSize - 1
+      });
+    }
     for (const [sub, sp] of subs) flatten(sub, level + 1, out, sp);
   });
 }
@@ -228,33 +260,57 @@ function rebuild(items, schema) {
     while (i < items.length && items[i].level >= level) {
       const it = items[i];
       if (it.level === level) {
-        if (!cur || cur.type !== it.type || !sameAttrs(cur.attrs, it.attrs)) {
+        const explicitStart = it.type.name === 'orderedList' && (it.attrs.restart || (it.attrs.start != null && it.attrs.start !== 1));
+        const sameList = cur && cur.type === it.type && sameAttrs(cur.attrs, it.attrs)
+          && (cur.ghostOnly || !explicitStart || cur.listRef === it.listRef);
+        if (!sameList) {
           const attrs = { ...it.attrs };
-          if (cur && it.type.name === 'orderedList' && lists.some(l => l.type === it.type && sameAttrs(l.attrs, it.attrs))) { attrs.cont = true; }
-          cur = { type: it.type, attrs, items: [] }; lists.push(cur);
+          const prevSameRef = it.listRef != null && lists.some(l => l.listRef === it.listRef);
+          if (prevSameRef && it.type.name === 'orderedList') {
+            attrs.start = 1; attrs.restart = false; attrs.cont = true;
+          } else if (cur && it.type.name === 'orderedList' && !explicitStart && lists.some(l => l.type === it.type && sameAttrs(l.attrs, it.attrs))) {
+            attrs.cont = true;
+          }
+          cur = { type: it.type, attrs, items: [], listRef: it.listRef, ghostOnly: false }; lists.push(cur);
+        } else if (cur.ghostOnly) {
+          cur.attrs = { ...it.attrs };
+          cur.listRef = it.listRef;
+          cur.ghostOnly = false;
         }
-        cur.items.push({ attrs: it.itemAttrs, content: [...it.content], src: it });
+        cur.items.push({ attrs: { ...it.itemAttrs }, content: [...it.content], tail: [...it.tail], src: it });
         i++;
       } else {
-        if (!cur) { cur = { type: it.type, attrs: { ...it.attrs }, items: [{ attrs: { ghost: true }, content: [schema.nodes.paragraph.create()] }] }; lists.push(cur); }
+        if (!cur) {
+          const gAttrs = it.type.name === 'orderedList' ? { ...it.attrs, start: 1, restart: false, cont: false } : { ...it.attrs };
+          cur = { type: it.type, attrs: gAttrs, items: [{ attrs: { ghost: true }, content: [schema.nodes.paragraph.create()], tail: [] }], listRef: null, ghostOnly: true };
+          lists.push(cur);
+        }
         const subs = build(level + 1);
         cur.items[cur.items.length - 1].content.push(...subs);
       }
     }
-    return lists.map(l => l.type.create(l.attrs, l.items.map(x => { const n = schema.nodes.listItem.create(x.attrs, x.content.length ? x.content : [schema.nodes.paragraph.create()]); return n; })));
+    return lists.map(l => l.type.create(l.attrs, l.items.map(x => {
+      const kids = [...x.content, ...(x.tail || [])];
+      const finalKids = kids.length ? kids : [schema.nodes.paragraph.create()];
+      let attrs = x.attrs;
+      if (attrs && attrs.sameLine && !(finalKids.length > 1 && finalKids[0].isTextblock && !finalKids[0].content.size && isList(finalKids[1]))) {
+        attrs = { ...attrs, sameLine: false };
+      }
+      return schema.nodes.listItem.create(attrs, finalKids);
+    })));
   };
   return build(0);
 }
-/** Change the level of the selected list items by delta (+1 / -1). Returns false when not in a list. */
+/** Change the level of the selected list items by delta (+1 / -1). Returns false when not in a list or nothing changes. */
 export function changeListLevel(view, delta) {
   const st = view.state, { $from, from, to } = st.selection;
-  let d = 1; while (d <= $from.depth && !isList($from.node(d))) d++;
-  if (d > $from.depth) return false;
+  const d = outerListDepth($from);
+  if (!d) return false;
   const outer = $from.node(d), outerPos = $from.before(d);
   if (to > outerPos + outer.nodeSize) return false;
   const items = []; flatten(outer, 0, items, outerPos);
   // the selected items: their own content (not their nested items) touches the selection
-  const sel = items.filter(it => it.end >= from && it.start <= to);
+  const sel = items.filter(it => (it.end >= from && it.start <= to) || it.tailRanges.some(([a, b]) => b >= from && a <= to));
   if (!sel.length) return false;
   for (const it of items) it.newLevel = it.level;
   for (const it of sel) {
@@ -264,7 +320,7 @@ export function changeListLevel(view, delta) {
   }
   // a list cannot skip a level: an item is at most one level deeper than the one before it
   // the items after a moved one keep their level; holder items fill any gap above a deeper first item
-  if (items.every(it => it.newLevel === it.level)) return true;
+  if (items.every(it => it.newLevel === it.level)) return false;
   // an item moving to another level takes the format (numbering / symbol) of the items already on that level
   const moved = new Set(sel.filter(it => it.newLevel !== it.level));
   for (const it of moved) {
@@ -272,18 +328,58 @@ export function changeListLevel(view, delta) {
     let nb = null;
     for (let k = i - 1; k >= 0; k--) { const o = items[k]; if (o.newLevel < it.newLevel) break; if (o.newLevel === it.newLevel && !moved.has(o)) { nb = o; break; } }
     if (!nb) for (let k = i + 1; k < items.length; k++) { const o = items[k]; if (o.newLevel < it.newLevel) break; if (o.newLevel === it.newLevel && !moved.has(o)) { nb = o; break; } }
-    if (nb) { it.type = nb.type; it.attrs = { ...nb.attrs }; }
+    if (nb) { it.type = nb.type; it.attrs = { ...nb.attrs }; it.listRef = nb.listRef; }
+    else if (it.type.name === 'orderedList') { it.attrs = { ...it.attrs, start: 1, cont: false, restart: false }; it.listRef = null; }
   }
   for (const it of items) it.level = it.newLevel;
   const nodes = rebuild(items, st.schema);
   // selection: same offset inside the same item
-  const offA = (() => { const it = items.find(x => x.start <= st.selection.anchor && st.selection.anchor <= x.end); return it ? [items.indexOf(it), st.selection.anchor - it.start] : null; })();
-  const offH = (() => { const it = items.find(x => x.start <= st.selection.head && st.selection.head <= x.end); return it ? [items.indexOf(it), st.selection.head - it.start] : null; })();
+  const locate = pos => {
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
+      if (it.start <= pos && pos <= it.end) return { idx, tailIdx: -1, off: pos - it.start };
+      for (let ti = 0; ti < it.tailRanges.length; ti++) {
+        const [a, b] = it.tailRanges[ti];
+        if (a <= pos && pos <= b) return { idx, tailIdx: ti, off: pos - a };
+      }
+    }
+    return null;
+  };
+  const locA = locate(st.selection.anchor), locH = locate(st.selection.head);
   const tr = st.tr.replaceWith(outerPos, outerPos + outer.nodeSize, nodes);
-  const starts = []; const walk = (n, p) => n.forEach((c, o) => { const cp = p + 1 + o; if (c.type.name === 'listItem') { if (!c.attrs.ghost) starts.push(cp + 1); c.forEach((g, go) => { if (isList(g)) walk(g, cp + 1 + go); }); } });
+  const placed = [];
+  const walk = (n, p) => n.forEach((c, o) => {
+    const cp = p + 1 + o;
+    if (c.type.name === 'listItem') {
+      if (!c.attrs.ghost) {
+        const tailStarts = [];
+        let seenSub = false;
+        c.forEach((g, go) => {
+          if (isList(g)) seenSub = true;
+          else if (seenSub) tailStarts.push(cp + 1 + go);
+        });
+        placed.push({ head: cp + 1, li: c, cp, tailStarts });
+      }
+      c.forEach((g, go) => { if (isList(g)) walk(g, cp + 1 + go); });
+    }
+  });
   let p = outerPos; for (const n of nodes) { walk(n, p); p += n.nodeSize; }
+  const resolveLoc = loc => {
+    if (!loc || !placed[loc.idx]) return null;
+    const pl = placed[loc.idx];
+    if (loc.tailIdx < 0) return pl.head + loc.off;
+    if (pl.tailStarts[loc.tailIdx] != null) return pl.tailStarts[loc.tailIdx] + loc.off;
+    const it = items[loc.idx];
+    const childIdx = pl.li.childCount - it.tail.length + loc.tailIdx;
+    if (childIdx >= 0 && childIdx < pl.li.childCount) {
+      let off = 0;
+      for (let k = 0; k < childIdx; k++) off += pl.li.child(k).nodeSize;
+      return pl.cp + 1 + off + loc.off;
+    }
+    return null;
+  };
   try {
-    const A = offA && starts[offA[0]] != null ? starts[offA[0]] + offA[1] : null, H = offH && starts[offH[0]] != null ? starts[offH[0]] + offH[1] : null;
+    const A = resolveLoc(locA), H = resolveLoc(locH);
     if (A != null && H != null) tr.setSelection(TextSelection.create(tr.doc, A, H));
   } catch (e) { /* keep the mapped selection */ }
   view.dispatch(tr.scrollIntoView());
@@ -295,10 +391,11 @@ export function deleteEmptyListItem(view) {
   const st = view.state, sel = st.selection;
   if (!sel.empty) return false;
   const $f = sel.$from;
-  if ($f.parent.content.size || $f.depth < 4) return false;
+  if ($f.parent.content.size || listNestingDepth($f) < 2) return false;
   const li = $f.node($f.depth - 1);
   if (li.type.name !== 'listItem' || li.childCount !== 1) return false;
-  let d = 1; while (d <= $f.depth && !isList($f.node(d))) d++;
+  const d = outerListDepth($f);
+  if (!d) return false;
   const outer = $f.node(d), outerPos = $f.before(d);
   const items = []; flatten(outer, 0, items, outerPos);
   const k = items.findIndex(it => it.start <= sel.from && sel.from <= it.end);
@@ -327,7 +424,8 @@ export const ListJoin = Extension.create({
   addProseMirrorPlugins() {
     return [new Plugin({
       appendTransaction(trs, oldState, state) {
-        if (!trs.some(t => t.docChanged)) return null;
+        if (!trs.some(t => t.docChanged) || trs.some(t => t.getMeta('history$'))) return null;
+        const hasRealItem = list => { let ok = false; list.forEach(it => { if (!it.attrs.ghost) ok = true; }); return ok; };
         const joins = [];
         const scan = (n, start) => {          // start: position of n's first child
           let prev = null;
@@ -336,7 +434,10 @@ export const ListJoin = Extension.create({
             if (prev && /^(orderedList|bulletList)$/.test(c.type.name) && prev.type === c.type) {
               const a = prev.attrs, b = c.attrs;
               const same = c.type.name === 'orderedList'
-                ? (a.numStyle || listDefaults.num) === (b.numStyle || listDefaults.num) && (a.gap ?? null) === (b.gap ?? null) && (b.start == null || b.start === 1) && !b.cont && !b.restart
+                ? (a.numStyle || listDefaults.num) === (b.numStyle || listDefaults.num)
+                  && (a.gap ?? null) === (b.gap ?? null)
+                  && !b.restart
+                  && (b.cont ? (a.cont || hasRealItem(prev)) : (b.start == null || b.start === 1))
                 : (a.bulletChar || '') === (b.bulletChar || '') && (a.bulletImage || '') === (b.bulletImage || '') && (a.bulletSize ?? 0.9) === (b.bulletSize ?? 0.9) && (a.gap ?? null) === (b.gap ?? null);
               if (same) joins.push(cp);
             }
@@ -348,7 +449,7 @@ export const ListJoin = Extension.create({
         if (!joins.length) return null;
         const tr = state.tr;
         for (const j of joins.reverse()) { try { tr.join(tr.mapping.map(j)); } catch (e) { /* leave it */ } }
-        return tr.docChanged ? tr.setMeta('addToHistory', false) : null;
+        return tr.docChanged ? tr : null;
       }
     })];
   }
