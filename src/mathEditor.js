@@ -2,10 +2,10 @@
 // (MathLive: cursor and dashed placeholders shown in the formula), with buttons for every
 // notation used in the Hungarian (emelt szintű) érettségi. The TeX code stays available.
 import { MathfieldElement } from 'mathlive';
-import { renderInto, primesTeX, nextRowTeX } from './math.js';
+import { renderInto, primesTeX, nextRowTeX, hunTexError } from './math.js';
 
 /* ---- fonts of the editing view, embedded (works offline and in the browser version) ---- */
-const FONT_FILES = import.meta.glob('/node_modules/mathlive/fonts/*.woff2', { query: '?inline', import: 'default', eager: true });
+const FONT_FILES = import.meta.glob('../node_modules/mathlive/fonts/*.woff2', { query: '?inline', import: 'default', eager: true });
 MathfieldElement.fontsDirectory = null;
 MathfieldElement.soundsDirectory = null;
 for (const [path, url] of Object.entries(FONT_FILES)) {
@@ -113,8 +113,68 @@ const CATS = [
   ]]
 ];
 /* ---- the dialog ---- */
-let dlg, mf, texBox, prev, onApply = null, onDelete = null, cats, palette, curCat = 'fav', dragging = null;
+let dlg, mf, texBox, prev, okBtn, onApply = null, onDelete = null, cats, palette, curCat = 'fav', dragging = null;
 let prevLook = { font: null, bold: false };   // the font / weight the formula will really have in the text
+let editSource = 'mf';                        // 'mf' (visual field) | 'tex' (raw #mdTex box)
+let previewError = null, previewTex = '';
+let suppressMfInput = false, mfSyncT = 0, mfSyncedTex = '';
+
+/** Fast structural TeX syntax check (unmatched braces, environments, or \left/\right). Returns a Hungarian error string or null. */
+export function texSyntaxError(src) {
+  const s = String(src || '');
+  let braceDepth = 0, lrDepth = 0, textDepth = 0;
+  const envs = [];
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\\') {
+      const next = s[i + 1];
+      if (!next) break;
+      if (!/[a-zA-Z]/.test(next)) { i++; continue; }            // escaped char (\{, \}, \\, \ , …)
+      const m = /^\\([a-zA-Z]+)/.exec(s.slice(i));
+      const cmd = m[1];
+      i += cmd.length;
+      if (!textDepth) {
+        if (cmd === 'begin' || cmd === 'end') {
+          let j = i + 1;
+          while (j < s.length && /\s/.test(s[j])) j++;
+          if (s[j] === '{') {
+            const close = s.indexOf('}', j + 1);
+            if (close < 0) return hunTexError('Missing close brace');
+            const name = s.slice(j + 1, close).trim();
+            if (cmd === 'begin') envs.push(name);
+            else {
+              if (!envs.length) return hunTexError(`Misplaced \\end{${name}}`);
+              const top = envs.pop();
+              if (top !== name) return hunTexError(`Missing \\end{${top}}`);
+            }
+            i = close;
+          }
+        } else if (cmd === 'left') {
+          lrDepth++;
+        } else if (cmd === 'right') {
+          lrDepth--;
+          if (lrDepth < 0) return hunTexError('Missing \\left or extra \\right');
+        } else if (/^(?:text|textrm|textit|textbf|mbox|hbox)$/.test(cmd)) {
+          let j = i + 1;
+          while (j < s.length && /\s/.test(s[j])) j++;
+          if (s[j] === '{') { braceDepth++; textDepth = braceDepth; i = j; }
+        }
+      }
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth++;
+    } else if (ch === '}') {
+      if (textDepth && braceDepth === textDepth) textDepth = 0;
+      braceDepth--;
+      if (braceDepth < 0) return hunTexError('Extra close brace or missing open brace');
+    }
+  }
+  if (braceDepth > 0) return hunTexError('Missing close brace');
+  if (envs.length) return hunTexError(`Missing \\end{${envs[envs.length - 1]}}`);
+  if (lrDepth > 0) return hunTexError('Extra \\left or missing \\right');
+  return null;
+}
 /* favourites: chosen palette buttons, kept by the app (for every presentation); first start: the old quick buttons */
 const FAV_KEY = 'matekosdoksi.mathFav';
 let favMode = false;
@@ -128,17 +188,49 @@ function btn(item, i, group) {
   const [label, , title] = item;
   return `<button class="mk" data-g="${group}" data-i="${i}" title="${esc(title || item[1])}">${label}</button>`;
 }
+function setOkError(err) {
+  if (!okBtn) return;
+  okBtn.disabled = !!err;
+  okBtn.title = err || '';
+}
+function showPreviewError(tex, why) {
+  if (!prev) return;
+  prev.innerHTML = ''; prev._html = null;
+  const c = document.createElement('span'); c.className = 'mpending merr'; c.textContent = tex; c.title = why;
+  const w = document.createElement('div'); w.className = 'mperr'; w.textContent = why;
+  prev.appendChild(c); prev.appendChild(w);
+}
+function syncTexToField() {
+  clearTimeout(mfSyncT); mfSyncT = 0;
+  if (!mf || !texBox) return;
+  const raw = texBox.value;
+  if (mfSyncedTex === raw) return;
+  mfSyncedTex = raw;
+  suppressMfInput = true;
+  try {
+    mf.value = raw;
+    markPlaceholders();
+  } finally {
+    suppressMfInput = false;
+  }
+  fitSoon();
+}
 function insert(tpl) {
+  if (editSource === 'tex') syncTexToField();
+  editSource = 'mf';
   mf.focus();
-  mf.executeCommand(['insert', tpl, { selectionMode: 'placeholder', focus: true, format: 'latex' }]);
+  if (typeof mf.executeCommand === 'function') mf.executeCommand(['insert', tpl, { selectionMode: 'placeholder', focus: true, format: 'latex' }]);
   syncFromField();
+  fitSoon();
 }
 /** Shift+Enter: a new row – inside an equation system / aligned rows / matrix right after the current row; in a
  *  one-line formula the formula becomes the first of two rows aligned at their "=" signs. */
 function newRow() {
+  if (editSource === 'tex') syncTexToField();
+  editSource = 'mf';
   const before = mf.value;
   // the cursor in the new row's first box: from the end, back over the boxes of the new (last) row
-  const intoRow = boxes => { mf.executeCommand('moveToMathfieldEnd'); for (let i = 0; i < boxes; i++) mf.executeCommand('moveToPreviousPlaceholder'); };
+  const intoRow = boxes => { if (typeof mf.executeCommand !== 'function') return; mf.executeCommand('moveToMathfieldEnd'); for (let i = 0; i < boxes; i++) mf.executeCommand('moveToPreviousPlaceholder'); };
   const done = () => { mf.focus(); syncFromField(); fitSoon(); };
   const next = nextRowTeX(before);
   if (next.wrapped) {
@@ -155,15 +247,49 @@ function newRow() {
   mf.value = next.tex;
   intoRow(next.boxes); done();
 }
-function cleanTex() { return primesTeX(mf.getValue('latex-without-placeholders') || '').trim(); }
-function syncFromField() {
-  if (document.activeElement !== texBox) texBox.value = mf.value;
-  const t = mf.value.replace(/\\placeholder(?:\[[^\]]*\])?\{\}/g, '\\square ');
-  if (t.trim()) renderInto(prev, t, false, () => {
+function cleanTex() {
+  if (editSource === 'tex') return primesTeX(String(texBox.value || '').replace(/\\placeholder(?:\[[^\]]*\])?\{\}/g, '')).trim();
+  const raw = typeof mf.getValue === 'function' ? mf.getValue('latex-without-placeholders') : mf.value;
+  return primesTeX(raw || '').trim();
+}
+function renderPreview(raw) {
+  const s = String(raw || '');
+  previewTex = s;
+  const t = s.replace(/\\placeholder(?:\[[^\]]*\])?\{\}/g, '\\square ');
+  if (!t.trim()) {
+    previewError = null;
+    setOkError(null);
+    prev.innerHTML = '<span class="mph">A végleges képlet itt jelenik meg – ugyanazzal a betűtípussal, mint a szövegben</span>';
+    return;
+  }
+  const synErr = texSyntaxError(s.replace(/\\placeholder(?:\[[^\]]*\])?\{\}/g, ''));
+  if (synErr) {
+    previewError = synErr;
+    setOkError(synErr);
+    showPreviewError(s.trim(), synErr);
+    return;
+  }
+  previewError = null;
+  setOkError(null);
+  renderInto(prev, t, false, () => {
+    if (previewTex !== s) return;
     // a TeX error: its reason (in Hungarian) under the red TeX
     const bad = prev.querySelector(':scope > .merr');
-    if (bad && !prev.querySelector('.mperr')) { const w = document.createElement('div'); w.className = 'mperr'; w.textContent = bad.title; prev.appendChild(w); }
-  }, prevLook.bold, false, prevLook.font); else prev.innerHTML = '<span class="mph">A végleges képlet itt jelenik meg – ugyanazzal a betűtípussal, mint a szövegben</span>';
+    if (bad) {
+      previewError = bad.title || hunTexError('');
+      setOkError(previewError);
+      if (!prev.querySelector('.mperr')) { const w = document.createElement('div'); w.className = 'mperr'; w.textContent = bad.title; prev.appendChild(w); }
+    } else {
+      previewError = null;
+      setOkError(null);
+    }
+  }, prevLook.bold, false, prevLook.font);
+}
+function syncFromField() {
+  editSource = 'mf';
+  mfSyncedTex = mf.value;
+  if (document.activeElement !== texBox) texBox.value = mf.value;
+  renderPreview(mf.value);
 }
 function markPlaceholders() {
   const root = mf.shadowRoot; if (!root) return;
@@ -202,17 +328,23 @@ function build() {
   mf = dlg.querySelector('#mdField');
   texBox = dlg.querySelector('#mdTex');
   prev = dlg.querySelector('#mdPrev');
+  okBtn = dlg.querySelector('#mdOk');
   palette = dlg.querySelector('#mkPal');
   cats = dlg.querySelector('#mkTabs');
   mf.macros = { ...mf.macros, ...Object.fromEntries(Object.entries(MACROS).map(([k, v]) => [k, { args: 0, def: v, captureSelection: true, expand: false }])) };
   mf.menuItems = [];
   mf.smartFence = true;
-  mf.addEventListener('input', () => { markPlaceholders(); syncFromField(); fitSoon(); });
+  mf.addEventListener('input', () => {
+    if (suppressMfInput) return;
+    markPlaceholders(); syncFromField(); fitSoon();
+  });
   mf.addEventListener('selection-change', markPlaceholders);
-  new MutationObserver(markPlaceholders).observe(mf.shadowRoot, { subtree: true, childList: true, characterData: true });
-  const st = document.createElement('style');
-  st.textContent = '.kv-ph{color:#2f9a46!important}';
-  mf.shadowRoot.appendChild(st);
+  if (mf.shadowRoot) {
+    new MutationObserver(markPlaceholders).observe(mf.shadowRoot, { subtree: true, childList: true, characterData: true });
+    const st = document.createElement('style');
+    st.textContent = '.kv-ph{color:#2f9a46!important}';
+    mf.shadowRoot.appendChild(st);
+  }
   mf.addEventListener('keydown', e => {
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), altGr = e.getModifierState && e.getModifierState('AltGraph');
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
@@ -240,18 +372,30 @@ function build() {
   // a click anywhere in the live field always gets back into it (also right after typing in the TeX box)
   fw.addEventListener('pointerdown', e => {
     if (e.target === grip) return;
+    if (editSource === 'tex') { syncTexToField(); editSource = 'mf'; }
     if (document.activeElement === texBox) texBox.blur();
     setTimeout(() => { if (!mf.hasFocus || !mf.hasFocus()) mf.focus(); }, 0);
   });
   const setFH = h => { h = Math.max(56, Math.min(360, h)); fw.style.height = h + 'px'; fitField(); return h; };
-  setFH(+localStorage.getItem('matekosdoksi.mdField') || 84);
+  let savedH = 84;
+  try { savedH = +localStorage.getItem('matekosdoksi.mdField') || 84; } catch (_) { /* storage blocked */ }
+  setFH(savedH);
   grip.addEventListener('pointerdown', e => {
     e.preventDefault(); grip.setPointerCapture(e.pointerId); const y0 = e.clientY, h0 = fw.getBoundingClientRect().height;
     const mv = ev => setFH(h0 + ev.clientY - y0);
     const up = ev => { grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up); try { localStorage.setItem('matekosdoksi.mdField', String(setFH(h0 + ev.clientY - y0))); } catch (_) {} };
     grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
   });
-  texBox.addEventListener('input', () => { mf.value = texBox.value; markPlaceholders(); syncFromField(); });
+  texBox.addEventListener('input', () => {
+    editSource = 'tex';
+    renderPreview(texBox.value);
+    clearTimeout(mfSyncT);
+    if (!previewError) {
+      mfSyncT = setTimeout(() => {
+        if (editSource === 'tex' && !previewError && dlg && !dlg.hidden) syncTexToField();
+      }, 250);
+    }
+  });
   texBox.addEventListener('keydown', e => { if ((e.key === 'Enter' && !e.shiftKey) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm')) { e.preventDefault(); apply(); } else if (e.key === 'Escape') close(); });
   const pick = e => {
     if (e.target.closest('#mkFavAdd')) { setFavMode(true); return; }
@@ -353,9 +497,27 @@ function showCat(i) {
     });
   });
 }
-function hide() { dlg.hidden = true; onApply = onDelete = null; if (favMode) setFavMode(false); }
+function hide() {
+  clearTimeout(mfSyncT); mfSyncT = 0;
+  previewError = null; previewTex = ''; setOkError(null);
+  dlg.hidden = true; onApply = onDelete = null; if (favMode) setFavMode(false);
+}
 function close() { const a = onApply; hide(); a && a(null); }
-function apply() { const a = onApply, t = cleanTex(), w = dlg.querySelector('#mdWrap').checked; hide(); a && a(t, w); }
+function apply() {
+  const t = cleanTex();
+  const curRaw = editSource === 'tex' ? texBox.value : mf.value;
+  const err = t ? (texSyntaxError(t) || (previewTex === curRaw ? previewError : null)) : null;
+  if (err) {
+    setOkError(err);
+    const det = dlg.querySelector('.md-tex');
+    if (det) det.open = true;
+    if (!prev.querySelector('.mperr')) showPreviewError(t, err);
+    return;
+  }
+  const a = onApply, w = dlg.querySelector('#mdWrap').checked;
+  hide();
+  a && a(t, w);
+}
 
 /**
  * Open the editor. onApply(tex) is called with the final TeX ('' = empty), or null when cancelled.
@@ -369,11 +531,16 @@ export function openMathEditor({ tex = '', editing = false, top = 80, wrap = fal
   dlg.querySelector('#mdDel').hidden = !editing;
   if (!dlg.style.left) { dlg.style.top = top + 'px'; }
   dlg.hidden = false;
-  mf.value = tex;
+  clearTimeout(mfSyncT); mfSyncT = 0;
   texBox.value = tex;
-  syncFromField();
-  requestAnimationFrame(() => { markPlaceholders(); mf.focus(); mf.executeCommand('moveToMathfieldEnd'); });
-  setTimeout(() => { if (isMathEditorOpen() && document.activeElement !== mf) { mf.focus(); mf.executeCommand('moveToMathfieldEnd'); } fitSoon(); }, 80);
+  editSource = tex ? 'tex' : 'mf';
+  mfSyncedTex = tex;
+  suppressMfInput = true;
+  try { mf.value = tex; } finally { suppressMfInput = false; }
+  renderPreview(tex);
+  fitSoon();
+  requestAnimationFrame(() => { markPlaceholders(); mf.focus(); if (typeof mf.executeCommand === 'function') mf.executeCommand('moveToMathfieldEnd'); });
+  setTimeout(() => { if (isMathEditorOpen() && document.activeElement !== mf && document.activeElement !== texBox) { mf.focus(); if (typeof mf.executeCommand === 'function') mf.executeCommand('moveToMathfieldEnd'); } fitSoon(); }, 80);
 }
 export function isMathEditorOpen() { return dlg && !dlg.hidden; }
 /** Ctrl+M while the editor is open: finish (insert / update). */

@@ -44,7 +44,8 @@ export function lookAtDom(el, bold = false) {
 /** Formatting a new formula takes over: the marks in effect at the cursor (bold, colour, size, font…). */
 export const marksAt = state => (state.storedMarks || state.selection.$from.marks()).filter(m => !['link', 'code'].includes(m.type.name));
 const TEX_ENVS = 'align|alignat|aligned|flalign|eqnarray|gather|gathered|multline|equation|split|cases|array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix';
-const DOLLAR_RE = new RegExp(String.raw`(\\?)\$\$([^$]+?)\$\$|(\\?)\$([^$\s](?:[^$]*?[^$\s\\])?)\$(?!\d)|\\\((.+?)\\\)|\\\[(.+?)\\\]|\\begin\{((?:${TEX_ENVS})\*?)\}([\s\S]+?)\\end\{\7\}`, 'g');
+const DOLLAR_RE = new RegExp(String.raw`(\\?)\$\$([^$]+?)\$\$|(\\?)\$([^$\s](?:[^$]*?[^$\s\\])?)\$(?!\d)|\\\((.+?)\\\)|\\\[([\s\S]+?)\\\]|\\begin\{((?:${TEX_ENVS})\*?)\}([\s\S]+?)\\end\{\7\}`, 'g');
+const DOC_ENV_RE = /\\begin\{((?:align|alignat|flalign|eqnarray|gather|multline|equation|split)\*?)\}([\s\S]*?)\\end\{\1\}/g;
 /** A pasted LaTeX environment -> the TeX of one formula: numbered document environments (align, gather, equation…)
  *  become their in-formula forms (aligned, gathered), without numbers and labels; the others stay as they are. */
 export function envToTeX(env, body) {
@@ -54,6 +55,34 @@ export function envToTeX(env, body) {
   if (name === 'equation') return b;
   if (name === 'split') return `\\begin{aligned}${b}\\end{aligned}`;
   return `\\begin{${env}}${body}\\end{${env}}`;
+}
+/** Normalize LaTeX document environments nested inside $$…$$ or \[…\] (e.g. $$\begin{align}…\end{align}$$). */
+function normalizeEnvsInTeX(tex) {
+  let s = String(tex || '').trim(), prev, guard = 0;
+  while (s !== prev && guard++ < 10) {
+    prev = s;
+    s = s.replace(DOC_ENV_RE, (_, env, body) => envToTeX(env, body));
+  }
+  return s;
+}
+/** Merge cursor marks (`here`) with a pasted text node's own marks (`own`), preserving own marks and non-conflicting textStyle attrs. */
+function mergeMarks(here, own) {
+  if (!here.length) return own;
+  if (!own.length) return here;
+  const out = [...own];
+  for (const hm of here) {
+    const idx = out.findIndex(m => m.type === hm.type);
+    if (idx < 0) {
+      out.push(hm);
+    } else if (hm.type.name === 'textStyle') {
+      const mergedAttrs = { ...hm.attrs };
+      for (const [k, v] of Object.entries(out[idx].attrs)) {
+        if (v != null && v !== '') mergedAttrs[k] = v;
+      }
+      out[idx] = hm.type.create(mergedAttrs);
+    }
+  }
+  return out;
 }
 
 function cellPosAround(doc, pos) {
@@ -91,10 +120,10 @@ export const MathNode = Node.create({
       const dom = document.createElement('span');
       dom.contentEditable = 'false';
       const paint = () => {
-        dom.className = 'math' + (cur.attrs.wrap || cur.attrs.display ? ' wrap' : '') + (dom._sel ? ' ProseMirror-selectednode' : '');
+        dom.className = 'math' + (cur.attrs.wrap ? ' wrap' : '') + (dom._sel ? ' ProseMirror-selectednode' : '');
         dom.setAttribute('data-tex', cur.attrs.tex);
         const lk = lookOf(cur, dom); dom._lk = lk.font + '|' + lk.bold;
-        renderInto(dom, cur.attrs.tex, false, () => ext.options.onRendered && ext.options.onRendered(), lk.bold, cur.attrs.wrap || cur.attrs.display, lk.font);
+        renderInto(dom, cur.attrs.tex, false, () => ext.options.onRendered && ext.options.onRendered(), lk.bold, !!cur.attrs.wrap, lk.font);
         // once on the page: take the font / weight of the paragraph style around it (e.g. a bold heading)
         if (!dom.isConnected) requestAnimationFrame(() => { const l2 = lookOf(cur, dom); if (dom.isConnected && l2.font + '|' + l2.bold !== dom._lk) paint(); });
       };
@@ -201,16 +230,30 @@ export const MathNode = Node.create({
           DOLLAR_RE.lastIndex = 0; let m;
           while ((m = DOLLAR_RE.exec(n.text))) {
             if (m[1] === '\\' || m[3] === '\\') continue;                 // \$ stays a dollar sign
+            let fullLen = m[0].length, body = m[8];
+            // Balance nested same-name environments (e.g. nested pmatrix)
+            if (m[7] !== undefined) {
+              const escEnv = m[7].replace(/\*/g, '\\*');
+              const tagRe = new RegExp(`\\\\(begin|end)\\{${escEnv}\\}`, 'g');
+              tagRe.lastIndex = m.index;
+              let depth = 0, tm, endAt = -1, openEnd = m.index + (`\\begin{${m[7]}}`).length;
+              while ((tm = tagRe.exec(n.text))) {
+                depth += tm[1] === 'begin' ? 1 : -1;
+                if (depth === 0) { endAt = tm.index; fullLen = tm.index + tm[0].length - m.index; DOLLAR_RE.lastIndex = tm.index + tm[0].length; break; }
+              }
+              if (endAt >= openEnd) body = n.text.slice(openEnd, endAt);
+            }
             const display = m[2] !== undefined || m[6] !== undefined || m[7] !== undefined;
-            const tex = (m[7] !== undefined ? envToTeX(m[7], m[8]) : (m[2] ?? m[4] ?? m[5] ?? m[6] ?? '')).trim();
-            if (tex) hits.push({ from: pos + m.index, to: pos + m.index + m[0].length, tex, display, marks: n.marks });
+            const rawTex = m[7] !== undefined ? envToTeX(m[7], body) : (m[2] ?? m[4] ?? m[5] ?? m[6] ?? '');
+            const tex = (display ? normalizeEnvsInTeX(rawTex) : rawTex).trim();
+            if (tex) hits.push({ from: pos + m.index, to: pos + m.index + fullLen, tex, display, marks: n.marks });
           }
         });
         if (!hits.length) return null;
-        // pasted formulas take the formatting of the text where they were pasted (bold, colour, size, font)
+        // pasted formulas merge cursor formatting with any marks already on the pasted text
         const here = marksAt(oldState);
         const tr = state.tr;
-        for (const h of hits.reverse()) tr.replaceWith(h.from, h.to, type.create({ tex: h.tex, display: h.display, wrap: true }, null, here.length ? here : h.marks));
+        for (const h of hits.reverse()) tr.replaceWith(h.from, h.to, type.create({ tex: h.tex, display: h.display, wrap: true }, null, mergeMarks(here, h.marks)));
         return tr;
       },
       props: {
@@ -227,7 +270,7 @@ export const MathNode = Node.create({
             if (!m) return false;
             display = false; start = from - (m[1].length + 1);
           }
-          const tex = display ? m[1].trim() : m[1];
+          const tex = display ? normalizeEnvsInTeX(m[1]) : m[1];
           const tr = view.state.tr.replaceWith(start, to, type.create({ tex, display, wrap: true }, null, marksAt(view.state)));
           tr.setSelection(TextSelection.create(tr.doc, start + 1));
           view.dispatch(tr.scrollIntoView());

@@ -6,15 +6,30 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 
-const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>', { pretendToBeVisual: true });
-for (const k of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'MutationObserver', 'getComputedStyle', 'DOMParser', 'NodeFilter', 'requestAnimationFrame', 'cancelAnimationFrame', 'InputEvent', 'KeyboardEvent', 'ClipboardEvent', 'Range', 'Selection', 'CSS', 'Event', 'CustomEvent']) { if (dom.window[k]) globalThis[k] = dom.window[k]; }
+const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>', { pretendToBeVisual: true, url: 'http://localhost/' });
+for (const k of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'MutationObserver', 'getComputedStyle', 'DOMParser', 'NodeFilter', 'requestAnimationFrame', 'cancelAnimationFrame', 'InputEvent', 'KeyboardEvent', 'ClipboardEvent', 'Range', 'Selection', 'CSS', 'Event', 'CustomEvent', 'localStorage']) { if (dom.window[k]) globalThis[k] = dom.window[k]; }
+globalThis.addEventListener = dom.window.addEventListener.bind(dom.window);
+globalThis.removeEventListener = dom.window.removeEventListener.bind(dom.window);
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
-const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
+const server = await createServer({
+  server: { middlewareMode: true },
+  appType: 'custom',
+  logLevel: 'silent',
+  ssr: { noExternal: ['mathlive'] },
+  plugins: [{
+    name: 'mock-mathlive-for-jsdom',
+    enforce: 'pre',
+    resolveId(id) { if (id === 'mathlive') return '\0mock-mathlive'; },
+    load(id) { if (id === '\0mock-mathlive') return 'export class MathfieldElement {}'; }
+  }]
+});
 after(() => server.close());
 const { hunTexError, autoFences, adjustTallSvgs, balanceOperatorBreaks, freezeBreakSpaces, primesTeX, boldCells, hun, nextRowTeX, topLevelEq } = await server.ssrLoadModule('/src/math.js');
 const { cleanPastedHTML, joinPastedTeX, mathmlToTeX, wordEquationToTeX } = await server.ssrLoadModule('/src/paste.js');
 const X = await server.ssrLoadModule('/src/editor/extensions.js');
 const { restartPos } = await server.ssrLoadModule('/src/editor/pagination.js');
+const { trimTrailingSpace } = await server.ssrLoadModule('/src/tabs.js');
+const { openMathEditor, isMathEditorOpen, applyMathEditor, texSyntaxError } = await server.ssrLoadModule('/src/mathEditor.js');
 const { Editor } = await server.ssrLoadModule('@tiptap/core');
 const { default: StarterKit } = await server.ssrLoadModule('@tiptap/starter-kit');
 const { ListItem } = await server.ssrLoadModule('@tiptap/extension-list');
@@ -241,4 +256,201 @@ test('balanceOperatorBreaks splits leading infix operators so justified spacing 
   assert.equal(brks[0].textContent, '\u200B');
   assert.ok((brks[0].getAttribute('style') || '').includes('padding-left:0.2222em'));
   assert.equal(brks[1].textContent, ' ', 'forced newline break is untouched');
+});
+
+test('balanceOperatorBreaks does not split or clip unary -, (, | after , or ; (Item #9)', () => {
+  // (1; -2): ";" ends previous SVG, followed by mjx-break size="1" or "2" and unary "-" with no rspace
+  const host = document.createElement('mjx-container');
+  host.innerHTML =
+    '<svg width="2ex" height="1.5ex" viewBox="0 -700 1000 900"><g transform="scale(1,-1)"><g data-mml-node="mn"></g><g data-mml-node="mo" data-latex=";"></g></g></svg>' +
+    '<mjx-break size="2"> </mjx-break>' +
+    '<svg width="2.6ex" height="1.5ex" viewBox="0 -700 1278 900"><g transform="scale(1,-1)"><g data-mml-node="mo" data-latex="-"><path d="M50 250L720 250L720 300L50 300Z"></path></g><g data-mml-node="mn" transform="translate(778, 0)"></g></g></svg>' +
+    '<mjx-break size="2"> </mjx-break>' +
+    '<svg width="2.4ex" height="1.5ex" viewBox="0 -700 1200 900"><g transform="scale(1,-1)"><g data-mml-node="mo" data-latex="("></g><g data-mml-node="mn" transform="translate(389, 0)"></g></g></svg>' +
+    '<mjx-break size="1"> </mjx-break>' +
+    '<svg width="2.4ex" height="1.5ex" viewBox="0 -700 1200 900"><g transform="scale(1,-1)"><g data-mml-node="mo" data-latex="|"></g><g data-mml-node="mi" transform="translate(278, 0)"></g></g></svg>';
+
+  balanceOperatorBreaks(host);
+
+  assert.equal(host.querySelectorAll('svg').length, 4, 'unary -, (, | after punctuation must remain unsplit');
+  assert.equal(host.querySelectorAll('mjx-break').length, 3, 'no extra mjx-break injected after unary -/(/|');
+  assert.equal(host.querySelectorAll('svg')[1].getAttribute('viewBox'), '0 -700 1278 900', 'unary - viewBox is not clipped');
+
+  // Explicit form="prefix" or path extending into opW must also never split even with size="3"
+  const host2 = document.createElement('mjx-container');
+  host2.innerHTML =
+    '<svg width="1ex" height="1.5ex" viewBox="0 -700 500 900"><g transform="scale(1,-1)"><g data-mml-node="mi"></g></g></svg>' +
+    '<mjx-break size="3"> </mjx-break>' +
+    '<svg width="2.6ex" height="1.5ex" viewBox="0 -700 1278 900"><g transform="scale(1,-1)"><g data-mml-node="mo" form="prefix" data-latex="-"></g><g data-mml-node="mn" transform="translate(778, 0)"></g></g></svg>' +
+    '<mjx-break size="3"> </mjx-break>' +
+    '<svg width="2.6ex" height="1.5ex" viewBox="0 -700 1278 900"><g transform="scale(1,-1)"><g data-mml-node="mo" data-latex="-"><path d="M50 250L700 250Z"></path></g><g data-mml-node="mn" transform="translate(778, 0)"></g></g></svg>';
+  balanceOperatorBreaks(host2);
+  assert.equal(host2.querySelectorAll('svg').length, 3, 'prefix mo and unspaced glyph path are not clipped/split');
+});
+
+test('autoFences handles P(X \\in ]0; 1]), interval products/powers, and divisibility bars across text/logic (Item #10)', () => {
+  const L = `${B}mathopen{}${B}left`, R = `${B}mathclose{}`;
+  assert.equal(autoFences(`P(X ${B}in ]0; 1])`), `P${L}(X ${B}in ]0; 1]${B}right)${R}`);
+  assert.equal(autoFences(`P(X ${B}in ]0; 1[)`), `P${L}(X ${B}in ]0; 1[${B}right)${R}`);
+  assert.equal(autoFences(`P(X ${B}in ]0; 1] ${B}cup ]2; 3])`), `P${L}(X ${B}in ]0; 1] ${B}cup ]2; 3]${B}right)${R}`);
+  assert.equal(autoFences(`]0; 1[ ${B}times ]0; 1[`), `]0; 1[ ${B}times ]0; 1[`);
+  assert.equal(autoFences(`]0; 1[ ${B}cdot 2`), `]0; 1[ ${B}cdot 2`);
+  assert.equal(autoFences(`]0; 1[^2`), `]0; 1[^2`);
+  assert.equal(autoFences(`]0; 1['`), `]0; 1['`);
+  assert.equal(autoFences(`a | b ${B}text{ és } b | c`), `a | b ${B}text{ és } b | c`);
+  assert.equal(autoFences(`a | b ${B}implies b | c`), `a | b ${B}implies b | c`);
+  assert.equal(autoFences(`a | b ${B}land b | c`), `a | b ${B}land b | c`);
+  assert.equal(autoFences('a | b; c | d'), 'a | b; c | d');
+  assert.equal(autoFences(`${B}{ x | x > 0 ${B}land |x| < 1 ${B}}`), `${L}${B}{ x | x > 0 ${B}land ${L}|x${B}right|${R} < 1 ${B}right${B}}${R}`);
+  assert.equal(autoFences('|(1; 2)|'), `${L}|${L}(1; 2${B}right)${R}${B}right|${R}`);
+});
+
+test('boldCells bolds braced first cells in pmatrix/aligned/cases while keeping mandatory args of array/tabular/alignat (Item #11)', () => {
+  assert.equal(
+    boldCells(`${B}begin{pmatrix}{x+1} & 2 ${B}${B} 3 & 4${B}end{pmatrix}`),
+    `${B}begin{pmatrix}${B}boldsymbol{{x+1} }&${B}boldsymbol{ 2 }${B}${B}${B}boldsymbol{ 3 }&${B}boldsymbol{ 4}${B}end{pmatrix}`
+  );
+  assert.equal(
+    boldCells(`${B}begin{aligned}{a+b} &= c${B}end{aligned}`),
+    `${B}begin{aligned}${B}boldsymbol{{a+b} }&${B}boldsymbol{= c}${B}end{aligned}`
+  );
+  assert.equal(
+    boldCells(`${B}begin{cases}{x+1} & x>0 ${B}${B} 0 & x${B}le 0${B}end{cases}`),
+    `${B}begin{cases}${B}boldsymbol{{x+1} }&${B}boldsymbol{ x>0 }${B}${B}${B}boldsymbol{ 0 }&${B}boldsymbol{ x${B}le 0}${B}end{cases}`
+  );
+  assert.equal(
+    boldCells(`${B}begin{array}{@{}c|c@{}} a & b ${B}end{array}`),
+    `${B}begin{array}{@{}c|c@{}}${B}boldsymbol{ a }&${B}boldsymbol{ b }${B}end{array}`
+  );
+  assert.equal(
+    boldCells(`${B}begin{alignat*}{2} a &= b ${B}end{alignat*}`),
+    `${B}begin{alignat*}{2}${B}boldsymbol{ a }&${B}boldsymbol{= b }${B}end{alignat*}`
+  );
+  assert.equal(
+    boldCells(`${B}begin{alignedat}{2} a &= b ${B}end{alignedat}`),
+    `${B}begin{alignedat}{2}${B}boldsymbol{ a }&${B}boldsymbol{= b }${B}end{alignedat}`
+  );
+});
+
+test('tabs.js trimTrailingSpace preserves formulas and images preceded by text + space (Item #15)', () => {
+  const p = document.createElement('p');
+  p.innerHTML = 'Bal<span class="tab"></span>Jobb <span class="math"><mjx-container><svg></svg></mjx-container></span>';
+  const tab = p.querySelector('span.tab');
+  const math = p.querySelector('span.math');
+  const r = document.createRange();
+  r.setStartAfter(tab);
+  r.setEnd(p, p.childNodes.length);
+  trimTrailingSpace(p, r, null);
+  assert.equal(r.intersectsNode(math), true, 'trailing .math after text+space stays inside measured range');
+
+  const pImg = document.createElement('p');
+  pImg.innerHTML = 'Bal<span class="tab"></span>Kép <img src="x.png">';
+  const tabImg = pImg.querySelector('span.tab');
+  const img = pImg.querySelector('img');
+  const rImg = document.createRange();
+  rImg.setStartAfter(tabImg);
+  rImg.setEnd(pImg, pImg.childNodes.length);
+  trimTrailingSpace(pImg, rImg, null);
+  assert.equal(rImg.intersectsNode(img), true, 'trailing img after text+space stays inside measured range');
+
+  const pText = document.createElement('p');
+  pText.innerHTML = 'Bal<span class="tab"></span>Jobb   ';
+  const tabText = pText.querySelector('span.tab');
+  const rText = document.createRange();
+  rText.setStartAfter(tabText);
+  rText.setEnd(pText, pText.childNodes.length);
+  trimTrailingSpace(pText, rText, null);
+  assert.equal(rText.toString(), 'Jobb', 'plain trailing spaces without following formula are still trimmed');
+
+  const pBoth = document.createElement('p');
+  pBoth.innerHTML = 'Bal<span class="tab"></span>Jobb <span class="math"></span> pont   ';
+  const tabBoth = pBoth.querySelector('span.tab');
+  const mathBoth = pBoth.querySelector('span.math');
+  const rBoth = document.createRange();
+  rBoth.setStartAfter(tabBoth);
+  rBoth.setEnd(pBoth, pBoth.childNodes.length);
+  trimTrailingSpace(pBoth, rBoth, null);
+  assert.equal(rBoth.intersectsNode(mathBoth), true, 'formula before trailing text stays inside range');
+  assert.equal(rBoth.toString(), 'Jobb  pont', 'trailing spaces after text following formula are trimmed');
+});
+
+test('MathNode keeps inline rendering for display math, respects wrap=false independently, runs envToTeX inside $$/\\[, and merges paste marks (Item #7)', () => {
+  const ed = new Editor({
+    element: document.getElementById('host'),
+    extensions: [StarterKit, X.MathNode],
+    content: '<p><span data-tex="x^2" data-display="1" data-wrap="0"></span></p>'
+  });
+  const domSpan = ed.view.dom.querySelector('span.math');
+  assert.ok(domSpan, 'math node rendered');
+  assert.equal(domSpan.classList.contains('disp'), false, 'display=true renders inline without .disp centered block class');
+  assert.equal(domSpan.classList.contains('wrap'), false, 'wrap=false is respected even when display=true');
+
+  // Toggle wrap to true -> adds .wrap, still no .disp
+  ed.view.dispatch(ed.state.tr.setNodeMarkup(1, undefined, { tex: 'x^2', display: true, wrap: true }));
+  assert.equal(domSpan.classList.contains('wrap'), true);
+  assert.equal(domSpan.classList.contains('disp'), false);
+
+  // Paste $$\begin{align}...\end{align}$$ and \[\begin{equation}...\end{equation}\]
+  ed.commands.setContent('<p></p>');
+  const paste1 = ed.state.tr.insertText(`$$${B}begin{align} x &= 1 ${B}label{e1} ${B}${B} y &= 2 ${B}end{align}$$ és ${B}[${B}begin{equation} E=mc^2 ${B}tag{1} ${B}end{equation}${B}]`, 1).setMeta('paste', true);
+  ed.view.dispatch(paste1);
+  const mathNodes = ed.getJSON().content[0].content.filter(n => n.type === 'math');
+  assert.equal(mathNodes.length, 2);
+  assert.equal(mathNodes[0].attrs.tex, `${B}begin{aligned}x &= 1  ${B}${B} y &= 2${B}end{aligned}`);
+  assert.equal(mathNodes[1].attrs.tex, 'E=mc^2');
+
+  // Paste italic $a+b$ into bold cursor position -> merges both bold and italic marks
+  ed.commands.setContent('<p><strong>ab</strong></p>');
+  ed.commands.setTextSelection(2);
+  const italicMark = ed.schema.marks.italic.create();
+  const paste2 = ed.state.tr.insert(2, ed.schema.text('$a+b$', [italicMark])).setMeta('paste', true);
+  ed.view.dispatch(paste2);
+  const pastedMath = ed.getJSON().content[0].content.find(n => n.type === 'math');
+  assert.ok(pastedMath, 'pasted formula created');
+  const markNames = (pastedMath.marks || []).map(m => m.type).sort();
+  assert.deepEqual(markNames, ['bold', 'italic'], 'paste merges cursor marks with pasted text marks');
+  ed.destroy();
+});
+
+test('mathEditor tracks TeX edit source verbatim, resolves Windows font glob, and guards against broken TeX (Items #8 & #24)', async () => {
+  // Verify Vite dev-server browser transform resolves relative ../node_modules/mathlive/fonts/*.woff2 on Windows
+  const transformed = await server.transformRequest('/src/mathEditor.js');
+  assert.ok(transformed && transformed.code, 'Vite transforms src/mathEditor.js without path resolution errors');
+  assert.match(transformed.code, /KaTeX_Main-Regular\.woff2/, 'mathlive font glob matched KaTeX woff2 fonts');
+
+  // Structural TeX syntax checks
+  assert.equal(texSyntaxError(`${B}frac{1}{2} + ${B}left(x${B}right)`), null);
+  assert.equal(texSyntaxError(']0; 1[ + a'), null);
+  assert.match(texSyntaxError(`${B}frac{1}{2 + x`) || '', /hiányzik egy záró kapcsos zárójel/);
+  assert.match(texSyntaxError(`${B}frac{1}{2}}`) || '', /fölösleges záró \}/);
+  assert.match(texSyntaxError(`${B}begin{cases} a ${B}${B} b`) || '', /hiányzik a lezárás: \\end\{cases\}/);
+  assert.match(texSyntaxError(`${B}left( x + 1`) || '', /van \\left, de hiányzik a párja/);
+
+  // Interactive TeX-mode dialog behavior
+  let applied = null;
+  openMathEditor({ tex: `${B}frac{1}{2}`, editing: true, wrap: false, onApply: (t, w) => { applied = { t, w }; } });
+  assert.equal(isMathEditorOpen(), true);
+  const dlg = document.getElementById('mathDlg');
+  const texBox = dlg.querySelector('#mdTex');
+  const mf = dlg.querySelector('#mdField');
+  const okBtn = dlg.querySelector('#mdOk');
+
+  // Simulate editing raw broken TeX in #mdTex (even if mf holds something else)
+  mf.value = `${B}frac{1}{2}`;
+  texBox.value = `${B}frac{1}{2 + x`;
+  texBox.dispatchEvent(new Event('input'));
+  assert.equal(okBtn.disabled, true, 'broken TeX disables #mdOk');
+  assert.ok(dlg.querySelector('#mdPrev .merr'), 'preview displays .merr for broken TeX');
+  applyMathEditor();
+  assert.equal(applied, null, 'apply blocks inserting broken TeX');
+  assert.equal(isMathEditorOpen(), true, 'dialog remains open on TeX error');
+
+  // Fix TeX in #mdTex -> apply submits texBox.value verbatim (not mf.value)
+  texBox.value = `${B}frac{1}{2 + y}`;
+  texBox.dispatchEvent(new Event('input'));
+  assert.equal(okBtn.disabled, false, 'valid TeX re-enables #mdOk');
+  assert.equal(mf.value, `${B}frac{1}{2}`, 'editing #mdTex does not synchronously bounce through mf.value on keystroke');
+  applyMathEditor();
+  assert.deepEqual(applied, { t: `${B}frac{1}{2 + y}`, w: false }, 'apply submits raw #mdTex verbatim in TeX mode');
+  assert.equal(isMathEditorOpen(), false);
 });

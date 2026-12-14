@@ -14,6 +14,34 @@ function stopsOf(block, boxW) {
   try { return JSON.parse(v).map(s => ({ pos: (+s.pos || 0) * CM, align: s.align || 'left', leader: s.leader || '' })).map(s => (s.align === 'right' && Math.abs(s.pos - boxW) < 0.3 * CM) ? { ...s, pos: boxW } : s).filter(s => s.pos > 0).sort((a, b) => a.pos - b.pos); }
   catch (e) { return []; }
 }
+/** Trim trailing spaces on the last text node inside `r` ONLY when no non-text inline element (`.math`, `img`, `svg`, `.msym`)
+ *  follows it in the same tab segment (otherwise trimming `lastT` truncates the trailing formula/image out of `r`). */
+export function trimTrailingSpace(block, r, next) {
+  try {
+    const tw = document.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let lastT = null, lastIsText = false;
+    while (tw.nextNode()) {
+      const n = tw.currentNode;
+      if (n === next) break;
+      if (!r.intersectsNode(n)) continue;
+      if (n.nodeType === Node.TEXT_NODE) {
+        if (n.parentElement && n.parentElement.closest('.math, .msym, svg')) continue;
+        if (n.data.trim()) { lastT = n; lastIsText = true; }
+      } else if (n.nodeType === Node.ELEMENT_NODE) {
+        const tag = n.tagName.toUpperCase();
+        if (n.classList.contains('math') || n.classList.contains('msym') || tag === 'IMG' || tag === 'SVG') {
+          lastIsText = false;
+        }
+      }
+    }
+    if (lastIsText && lastT && !(next && (lastT.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_PRECEDING))) {
+      const m = lastT.data.match(/\s+$/);
+      if (m && r.comparePoint(lastT, lastT.data.length - m[0].length) <= 0) {
+        r.setEnd(lastT, lastT.data.length - m[0].length);
+      }
+    }
+  } catch (e) { /* keep the whole range */ }
+}
 /** Width of the content after a tab, up to the next tab or the end of its line. The content may sit in other
  *  elements (marks such as line shading, formulas…), so the range runs through the block in document order. */
 function segWidth(tab, scale) {
@@ -23,15 +51,7 @@ function segWidth(tab, scale) {
   r.setStartAfter(tab);
   if (next) r.setEndBefore(next); else r.setEnd(block, block.childNodes.length);
   // spaces at the end do not count: the last real character ends at the stop (a space may run past the margin)
-  try {
-    const tw = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    let lastT = null; tw.currentNode = block;
-    while (tw.nextNode()) { const tn = tw.currentNode; if (r.intersectsNode(tn) && tn.data.trim()) lastT = tn; }
-    if (lastT && !(next && lastT.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_PRECEDING)) {
-      const m = lastT.data.match(/\s+$/);
-      if (m) r.setEnd(lastT, lastT.data.length - m[0].length);
-    }
-  } catch (e) { /* keep the whole range */ }
+  trimTrailingSpace(block, r, next);
   const t = tab.getBoundingClientRect(), y = (t.top + t.bottom) / 2;
   const rects = Array.from(r.getClientRects()).filter(q => q.width > 0 && y >= q.top - 2 && y <= q.bottom + 2);   // same line as the tab
   if (!rects.length) return 0;
@@ -44,11 +64,7 @@ function segWidthAt(tab, sp, scale) {
   const tabs = Array.from(block.querySelectorAll('span.tab')), next = tabs[tabs.indexOf(tab) + 1];
   const r = document.createRange(); r.setStartAfter(tab);
   if (next) r.setEndBefore(next); else r.setEnd(block, block.childNodes.length);
-  try {   // trailing spaces do not count
-    const tw = document.createTreeWalker(block, NodeFilter.SHOW_TEXT); let lastT = null;
-    while (tw.nextNode()) { const tn = tw.currentNode; if (r.intersectsNode(tn) && tn.data.trim()) lastT = tn; }
-    if (lastT) { const m = lastT.data.match(/\s+$/); if (m && r.comparePoint(lastT, lastT.data.length - m[0].length) <= 0) r.setEnd(lastT, lastT.data.length - m[0].length); }
-  } catch (e) { /* whole range */ }
+  trimTrailingSpace(block, r, next);
   const q = sp.getBoundingClientRect(), y = (q.top + q.bottom) / 2;
   const rects = Array.from(r.getClientRects()).filter(x => x.width > 0 && y >= x.top - 3 && y <= x.bottom + 3);
   if (!rects.length) return 0;
@@ -78,6 +94,7 @@ export function layoutTabs(root, scale = 1, originOf = null, only = null) {
 /** The tabs of one block, one after the other. Reads the layout; every change is yielded as a function, so that
  *  the caller can apply the changes of all blocks together (and the next reads see them). */
 function* blockTabs(b, root, scale, originOf) {
+  if (!(scale > 0)) scale = 1;
   const cell = b.closest('td,th');
   const host = originOf ? originOf(b) : (cell && root.contains(cell) ? cell : null);
   const hr = (host || root).getBoundingClientRect();
@@ -137,11 +154,7 @@ function textEnd(tab) {
   const tabs = Array.from(block.querySelectorAll('span.tab')), next = tabs[tabs.indexOf(tab) + 1];
   const r = document.createRange(); r.setStartAfter(tab);
   if (next) r.setEndBefore(next); else r.setEnd(block, block.childNodes.length);
-  try {
-    const tw = document.createTreeWalker(block, NodeFilter.SHOW_TEXT); let lastT = null;
-    while (tw.nextNode()) { const tn = tw.currentNode; if (r.intersectsNode(tn) && tn.data.trim()) lastT = tn; }
-    if (lastT) { const m = lastT.data.match(/\s+$/); if (m && r.comparePoint(lastT, lastT.data.length - m[0].length) <= 0) r.setEnd(lastT, lastT.data.length - m[0].length); }
-  } catch (e) { /* whole range */ }
+  trimTrailingSpace(block, r, next);
   const rs = Array.from(r.getClientRects()).filter(q => q.width > 0.5);
   return rs.length ? rs[rs.length - 1] : null;
 }

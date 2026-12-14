@@ -245,13 +245,27 @@ export function mathStyleOf(el, stop) {
 
 export function isReady() { return ready; }
 
+const ENV_WITH_ARG = /^(?:array|tabular|alignat\*?|alignedat\*?)$/;
 /** \boldsymbol does not reach into environments (cases, array, matrices): every cell gets its own. */
 export function boldCells(src) {
   const saved = [];
-  const env = /\\begin\{([a-zA-Z*]+)\}(\[[^\[\]]*\])?(\{[^{}]*\})?((?:(?!\\begin\{)[\s\S])*?)\\end\{\1\}/;
+  const env = /\\begin\{([a-zA-Z*]+)\}(\[[^\[\]]*\])?((?:(?!\\begin\{)[\s\S])*?)\\end\{\1\}/;
   let s = src, m, guard = 0;
   while ((m = env.exec(s)) && guard++ < 200) {
-    const body = m[4], cells = []; let depth = 0, cur = '', out = '';
+    let arg = '', body = m[3];
+    if (ENV_WITH_ARG.test(m[1])) {
+      let j = 0;
+      while (j < body.length && /\s/.test(body[j])) j++;
+      if (body[j] === '{') {
+        let d = 0;
+        for (let k = j; k < body.length; k++) {
+          if (body[k] === '\\') { k++; continue; }
+          if (body[k] === '{') d++;
+          else if (body[k] === '}' && --d === 0) { arg = body.slice(0, k + 1); body = body.slice(k + 1); break; }
+        }
+      }
+    }
+    const cells = []; let depth = 0, cur = '', out = '';
     for (let i = 0; i < body.length; i++) {
       const ch = body[i];
       if (ch === '\\' && body[i + 1] === '\\' && depth === 0) {
@@ -266,7 +280,7 @@ export function boldCells(src) {
       cur += ch;
     }
     cells.push(cur); out += wrapCells(cells);
-    saved.push(`\\begin{${m[1]}}${m[2] || ''}${m[3] || ''}${out}\\end{${m[1]}}`);
+    saved.push(`\\begin{${m[1]}}${m[2] || ''}${arg}${out}\\end{${m[1]}}`);
     s = s.slice(0, m.index) + '\u0001' + (saved.length - 1) + '\u0001' + s.slice(m.index + m[0].length);
   }
   let k = 0;
@@ -373,6 +387,75 @@ function shiftTranslateX(el, dx) {
     el.setAttribute('transform', `translate(${+dx.toFixed(1)}, 0)${tr ? ' ' + tr : ''}`);
   }
 }
+const NON_INFIX_MO_LATEX = /^([()[\]{}|,;!.?/]|\\(?:[{}|]|left\b|right\b|[bB]igg?[lrm]?\b|lvert|rvert|lVert|rVert|vert|Vert|lfloor|rfloor|lceil|rceil|langle|rangle|neg|lnot|forall|exists|nexists|sum|prod|coprod|i?i?int|oint|big(?:cup|cap|oplus|otimes|sqcup|vee|wedge)|colon))$/;
+function svgEndsWithPunct(svg) {
+  if (!svg || svg.nodeType !== 1 || svg.tagName.toLowerCase() !== 'svg') return false;
+  let cur = Array.from(svg.children).find(c => c.tagName.toLowerCase() === 'g');
+  while (cur && cur.children.length) {
+    const last = cur.children[cur.children.length - 1];
+    if (last.tagName.toLowerCase() !== 'g') break;
+    const mml = last.getAttribute('data-mml-node');
+    if (mml === 'mo') {
+      if (last.getAttribute('data-mjx-texclass') === 'PUNCT') return true;
+      const l = (last.getAttribute('data-latex') || '').trim();
+      return /^[,;]$|^\\colon$/.test(l);
+    }
+    if (/^(math|mrow|mstyle|TeXAtom)$/.test(mml || '')) cur = last;
+    else break;
+  }
+  return false;
+}
+function moPathMaxX(el) {
+  const paths = el.querySelectorAll('path[d]');
+  if (!paths.length) return null;
+  let maxX = -Infinity;
+  for (const p of paths) {
+    let tx = 0, sx = 1;
+    for (let g = p; g && g !== el; g = g.parentElement) {
+      const tr = (g.getAttribute('transform') || '').trim();
+      const sm = /scale\(\s*([-\d.e]+)/.exec(tr);
+      const tm = /translate\(\s*([-\d.e]+)/.exec(tr);
+      const s = sm ? parseFloat(sm[1]) : 1;
+      const t = tm ? parseFloat(tm[1]) : 0;
+      tx = t + s * tx;
+      sx *= s;
+    }
+    const toks = (p.getAttribute('d') || '').match(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g);
+    if (!toks) continue;
+    let cmd = '', i = 0, cx = 0;
+    const rec = x => { const gx = tx + sx * x; if (gx > maxX) maxX = gx; };
+    while (i < toks.length) {
+      if (/^[a-zA-Z]$/.test(toks[i])) { cmd = toks[i++]; continue; }
+      const c = cmd.toUpperCase(), rel = cmd !== c;
+      if (c === 'M' || c === 'L' || c === 'T') {
+        const x = +toks[i++]; i++;
+        cx = rel ? cx + x : x; rec(cx);
+        if (cmd === 'M') cmd = 'L'; else if (cmd === 'm') cmd = 'l';
+      } else if (c === 'H') {
+        const x = +toks[i++];
+        cx = rel ? cx + x : x; rec(cx);
+      } else if (c === 'V') {
+        i++;
+      } else if (c === 'C') {
+        const x1 = +toks[i++]; i++;
+        const x2 = +toks[i++]; i++;
+        const x = +toks[i++]; i++;
+        rec(rel ? cx + x1 : x1); rec(rel ? cx + x2 : x2);
+        cx = rel ? cx + x : x; rec(cx);
+      } else if (c === 'S' || c === 'Q') {
+        const x1 = +toks[i++]; i++;
+        const x = +toks[i++]; i++;
+        rec(rel ? cx + x1 : x1);
+        cx = rel ? cx + x : x; rec(cx);
+      } else if (c === 'A') {
+        i += 5;
+        const x = +toks[i++]; i++;
+        cx = rel ? cx + x : x; rec(cx);
+      } else { i++; }
+    }
+  }
+  return maxX > -Infinity ? maxX : null;
+}
 /**
  * MathJax 4 inline linebreaks insert <mjx-break> </mjx-break> only BEFORE infix operators (+, -, ×, ÷, =, <, >…),
  * leaving the operator's right-side space baked inside the following <svg>. In justified paragraphs, the browser
@@ -386,8 +469,9 @@ export function balanceOperatorBreaks(node) {
     const svg = kids[i], prev = kids[i - 1];
     if (!svg || svg.nodeType !== 1 || svg.tagName.toLowerCase() !== 'svg') continue;
     if (!prev || prev.nodeType !== 1 || prev.tagName.toLowerCase() !== 'mjx-break') continue;
+    // Breaks immediately after punctuation ("," or ";") belong to that punctuation, not the next SVG's leading token
+    if (svgEndsWithPunct(prev.previousElementSibling)) continue;
     const spEm = breakSpaceEm(prev);
-    if (!(spEm > 0.05)) continue;
     const vb = (svg.getAttribute('viewBox') || '').trim().split(/\s+/).map(Number);
     const wEx = parseFloat(svg.getAttribute('width'));
     if (vb.length !== 4 || !(vb[2] > 0) || !(wEx > 0)) continue;
@@ -406,10 +490,22 @@ export function balanceOperatorBreaks(node) {
     if (container.children.length < 2) continue;
     const first = container.children[0], second = container.children[1];
     if (first.getAttribute('data-mml-node') !== 'mo' || translateXOf(first) !== 0) continue;
+    // Only split genuine infix BIN/REL operators: reject prefix/postfix forms, non-BIN/REL texclass, delimiters/large ops,
+    // and sub-medium break spaces (thinmathspace 1/6em belongs to punctuation or OP, whereas BIN=2/9em and REL=5/18em).
+    const texClass = first.getAttribute('data-mjx-texclass') || (container.getAttribute('data-mml-node') === 'TeXAtom' ? container.getAttribute('data-mjx-texclass') : '') || '';
+    const form = first.getAttribute('form') || '';
+    const latex = (first.getAttribute('data-latex') || '').trim();
+    if (texClass && texClass !== 'BIN' && texClass !== 'REL') continue;
+    if (form && form !== 'infix') continue;
+    if (latex && NON_INFIX_MO_LATEX.test(latex)) continue;
+    const explicitInfix = texClass === 'BIN' || texClass === 'REL' || form === 'infix';
+    if (!(spEm >= (explicitInfix ? 0.05 : 0.21))) continue;
     const x1 = translateXOf(second);
     const spU = spEm * 1000;
     const opW = +(x1 - spU).toFixed(1), restW = +(vb[2] - x1).toFixed(1);
     if (!(opW > 50) || !(restW > 1)) continue;
+    const glyphMaxX = moPathMaxX(first);
+    if (glyphMaxX != null && glyphMaxX > opW + 25) continue;
     const exPerU = wEx / vb[2];
     const fmtEx = v => (Math.abs(v) < 0.001 ? '0' : v.toFixed(3).replace(/\.?0+$/, '')) + 'ex';
 
@@ -609,7 +705,9 @@ export function primesTeX(t) {
   return s;
 }
 const OPT_ARG_CMD = /^\\(sqrt|xrightarrow|xleftarrow|xleftrightarrow|xRightarrow|xLeftarrow|xLeftrightarrow|stackrel|raisebox|makebox|framebox|parbox)$/;
-const INTERVAL_OP = /^([=<>+,;:]|\\(?:cup|cap|setminus|in|notin|subset|subseteq|supset|supseteq|land|lor|Rightarrow|Leftarrow|Leftrightarrow|iff|implies|to|rightarrow|leftarrow|leftrightarrow|ne|le|ge|leq|geq|approx|equiv|mid|quad|qquad|,|;|!|\s|text(?:rm|it|bf)?\b.*|mbox\b.*|hbox\b.*))$/;
+const INTERVAL_OP = /^([=<>+,;:^_']|\\(?:cup|cap|setminus|times|cdot|in|notin|subset|subseteq|supset|supseteq|land|lor|Rightarrow|Leftarrow|Leftrightarrow|iff|implies|to|rightarrow|leftarrow|leftrightarrow|ne|neq|le|ge|leq|geq|approx|equiv|mid|quad|qquad|,|;|!|\s|text(?:rm|it|bf)?\b.*|mbox\b.*|hbox\b.*))$/;
+const BAR_BREAK_OP = /^(;|\\(?:land|lor|Rightarrow|Leftarrow|Leftrightarrow|iff|implies))$/;
+const BAR_TEXT_CMD = /^\\(?:text(?:rm|it|bf)?|mbox|hbox)\b/;
 const BAR_PREFIX_OP = /^([+\-=<>*/,:;^_~]|\\(?:pm|mp|times|div|cdot|ast|star|circ|bullet|oplus|ominus|otimes|cup|cap|setminus|uplus|sqcap|sqcup|vee|wedge|land|lor|neg|lnot|le|ge|leq|geq|ne|neq|approx|equiv|sim|simeq|cong|propto|in|notin|ni|subset|subseteq|supset|supseteq|to|rightarrow|leftarrow|leftrightarrow|Rightarrow|Leftarrow|Leftrightarrow|iff|implies|mapsto|mid|parallel|perp|sum|prod|coprod|int|iint|iiint|oint|lim|limsup|liminf|sup|inf|max|min|arg|det|dim|gcd|hom|ker|lg|ln|log|Pr|sec|sin|sinh|cos|cosh|tan|tanh|cot|coth|csc|arcsin|arccos|arctan|tg|ctg|arctg|arcctg|sh|ch|th|cth|exp|deg|sgn|quad|qquad|,|;|!|:|\s|left\b.*|middle\b.*|[bB]igg?[lm]\b.*|operatorname\b.*))$/;
 /**
  * Brackets and absolute-value / norm bars typed as they are – ( ) [ ] \{ \} | \| \lvert \rvert \lVert \rVert – grow
@@ -694,6 +792,16 @@ export function autoFences(s) {
     if (tk.k === 'g+') { depth++; continue; }
     if (tk.k === 'g-') { while (stack.length && stack[stack.length - 1].d >= depth) stack.pop(); depth--; continue; }
     if (tk.k === 'cell') { while (stack.length && stack[stack.length - 1].d >= depth) stack.pop(); continue; }
+    if (tk.k === 'x') {
+      // Never pair divisibility/separator bars across logical connectives, semicolons, or prose \text{...}
+      if (BAR_BREAK_OP.test(tk.t)) {
+        while (stack.length && stack[stack.length - 1].d === depth && stack[stack.length - 1].tk.k === 'bar') stack.pop();
+      } else if (BAR_TEXT_CMD.test(tk.t)) {
+        const hasProseSpace = /\{\s|\s\}$/.test(tk.t);
+        while (stack.length && stack[stack.length - 1].d === depth && stack[stack.length - 1].tk.k === 'bar' && (!stack[stack.length - 1].startsNew || hasProseSpace)) stack.pop();
+      }
+      continue;
+    }
     if (tk.k === 'o') {
       // Hungarian reversed closing bracket "[" (e.g. "]a; b[ \cup ]c; d[" or "[0; \pi/2[ \cup ..."):
       // preceded by an operand (not boundary/open) and followed by boundary/operator/closer
@@ -702,8 +810,11 @@ export function autoFences(s) {
         const afterOperand = p && !isBoundary(p) && p.k !== 'o' && !(p.k === 'c' && p.t === ']') || (p && p.k === 'g-');
         const beforeEndOrOp = !nx || isBoundary(nx) || (nx.k === 'c' && (nx.t === '\\}' || nx.t === ')'));
         if (afterOperand && beforeEndOrOp) {
-          // if an unclosed "[" at this depth opened this half-open interval (e.g. "[0; \pi/2["), pop it untouched
-          if (stack.length && stack[stack.length - 1].d === depth && stack[stack.length - 1].tk.t === '[') stack.pop();
+          // if an unclosed "[" or reversed-open "]" at this depth opened this interval, pop it untouched
+          for (let sIdx = stack.length - 1; sIdx >= 0 && stack[sIdx].d === depth; sIdx--) {
+            if (stack[sIdx].revOpen || stack[sIdx].tk.t === '[') { stack.length = sIdx; break; }
+            if (stack[sIdx].tk.k === 'o') break;
+          }
           continue;
         }
       }
@@ -715,16 +826,25 @@ export function autoFences(s) {
         const p = prevNonWs(idx), nx = nextNonWs(idx);
         const afterStartOrOp = !p || isBoundary(p) || p.k === 'o' || p.k === 'g+';
         const beforeOperand = nx && !isBoundary(nx) && nx.k !== 'c';
-        if (afterStartOrOp && beforeOperand) continue;
+        if (afterStartOrOp && beforeOperand) {
+          // track reversed-open "]" so its matching "]" closes this interval untouched instead of cross-matching an outer "("
+          stack.push({ tk, d: depth, revOpen: true });
+          continue;
+        }
       }
-      let matchIdx = -1;
+      let matchIdx = -1, matchedRevOpen = false;
       for (let sIdx = stack.length - 1; sIdx >= 0 && stack[sIdx].d === depth; sIdx--) {
+        if (tk.t === ']' && stack[sIdx].revOpen) { matchIdx = sIdx; matchedRevOpen = true; break; }
         if (stack[sIdx].tk.k === 'o' && canMatch(stack[sIdx].tk.t, tk.t)) { matchIdx = sIdx; break; }
       }
       if (matchIdx >= 0) {
-        const o = stack[matchIdx].tk;
-        stack.length = matchIdx;
-        o.t = '\\mathopen{}\\left' + o.t; tk.t = '\\right' + tk.t + '\\mathclose{}';
+        if (matchedRevOpen) {
+          stack.length = matchIdx;
+        } else {
+          const o = stack[matchIdx].tk;
+          stack.length = matchIdx;
+          o.t = '\\mathopen{}\\left' + o.t; tk.t = '\\right' + tk.t + '\\mathclose{}';
+        }
       }
     } else if (tk.k === 'bar') {
       const top = stack.length && stack[stack.length - 1].d === depth ? stack[stack.length - 1] : null;
@@ -738,7 +858,7 @@ export function autoFences(s) {
         tk.t = '\\right' + tk.t + '\\mathclose{}';
       } else {
         tk._barRole = 'o';
-        stack.push({ tk, d: depth });
+        stack.push({ tk, d: depth, startsNew });
       }
     }
   }
