@@ -475,7 +475,7 @@ pub fn run() {
                 };
                 if let Some(win) = target_win {
                     let _ = win.set_focus();
-                    let _ = win.emit("open-files", paths);
+                    let _ = handle.emit_to(win.label(), "open-files", paths);
                 } else if let Some(state) = handle.try_state::<OpenedFiles>() {
                     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
                     guard.enqueue(&paths);

@@ -155,8 +155,8 @@ export async function reopenWithDialog(path) {
 /** Desktop: files the operating system asked us to open (double-click), plus later requests. */
 export async function watchOpenedFiles(onFile) {
   const { invoke } = await import('@tauri-apps/api/core');
-  const { listen } = await import('@tauri-apps/api/event');
-  await listen('open-files', async e => {
+  const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  await getCurrentWebviewWindow().listen('open-files', async e => {
     const paths = Array.isArray(e.payload) ? e.payload.filter(Boolean) : (e.payload ? [e.payload] : []);
     if (!paths.length) return;
     await onFile(paths[0]);
