@@ -264,12 +264,15 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
 
 * 1.4.6:
   * editor & pagination: fixes across lists, undo history, pagination, and layout performance;
-  * math & formulas: fixes across the MathJax engine, formula editor (including preserving auto-height when no custom
-    height is saved), inline formula nodes, and tab-stop layout;
+  * math & formulas: fixes across the MathJax engine (including balanced spacing around the degree sign `°` / `\degree`),
+    formula editor (including auto-expanding height for multi-line equations), inline formula nodes, and tab-stop layout;
+  * Lektor mode & pictures: instant incremental in-text Lektor mark updates while typing, first-line vertical alignment
+    for Lektor labels and image anchor icons, inward Lektor label offset beside wrapped images, and independent anchor placement;
   * I/O, import/export & desktop: hardened file persistence and Tauri security, targeted macOS open-files events to a
-    single window, and fixed DOCX/MathType (MTEF) import plus PDF and LaTeX export issues;
-  * UI & editing: fixes across find/replace, spell checking, headers/footers, context menus, paragraph/list controls,
-    and template panels.
+    single window, eliminated sample-document flash when opening recent files, and fixed DOCX/MathType (MTEF) import
+    plus PDF and LaTeX export issues;
+  * UI & editing: collapsible Templates box in the right panel, fixes across find/replace, spell checking,
+    headers/footers, context menus, paragraph/list controls, and template panels.
 
 ## File format
 
