@@ -1,4 +1,4 @@
-# Matekos Doksi 1.4.5
+# Matekos Doksi 1.4.6
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**
@@ -261,6 +261,15 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
   * hanging indentation: stopped auto-adding left indent when setting a hanging indent, started the first line at the
     left margin when left indent is 0, and updated Lektor-mode hanging/left indent labels to display cleanly on
     single-line and multiline paragraphs.
+
+* 1.4.6:
+  * editor & pagination: fixes across lists, undo history, pagination, and layout performance;
+  * math & formulas: fixes across the MathJax engine, formula editor (including preserving auto-height when no custom
+    height is saved), inline formula nodes, and tab-stop layout;
+  * I/O, import/export & desktop: hardened file persistence and Tauri security, targeted macOS open-files events to a
+    single window, and fixed DOCX/MathType (MTEF) import plus PDF and LaTeX export issues;
+  * UI & editing: fixes across find/replace, spell checking, headers/footers, context menus, paragraph/list controls,
+    and template panels.
 
 ## File format
 
