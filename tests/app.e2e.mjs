@@ -338,6 +338,30 @@ test('MathLive Shift+Enter aligns top-level "=" on sum with subscript "="', asyn
   noErrors('MathLive Shift+Enter');
 });
 
+test('typed function names become commands in the formula editor (lg → \\lg, sin, tg, sqrt, alpha…)', async () => {
+  const typeIn = async keys => {
+    await page.evaluate(() => { window.mdoksi.editor.commands.focus('end'); });
+    await page.keyboard.press('Control+m');
+    assert.ok(await shown('#mathDlg'), 'formula editor opened');
+    await page.evaluate(() => { const mf = document.querySelector('#mdField'); mf.value = ''; mf.focus(); });
+    await page.locator('#mdField').pressSequentially(keys, { delay: 20 });
+    await page.waitForTimeout(250);
+    const v = await page.evaluate(() => document.querySelector('#mdField').value);
+    await page.keyboard.press('Escape');
+    assert.ok(await until(() => document.querySelector('#mathDlg').hidden), 'formula editor closed');
+    return v.replace(/\s+/g, '');
+  };
+  assert.match(await typeIn('lgx'), /^\\lgx$/, 'lg');
+  assert.match(await typeIn('lnx'), /^\\lnx$/, 'ln');
+  assert.match(await typeIn('sinx+cosx'), /^\\sinx\+\\cosx$/, 'sin, cos');
+  assert.match(await typeIn('tgx'), /^\\tgx$/, 'tg (Hungarian)');
+  assert.match(await typeIn('ctgx'), /^\\ctgx$/, 'ctg (Hungarian)');
+  assert.match(await typeIn('logx'), /^\\log_\{x\}$/, 'log gets a base slot (not lg + o)');
+  assert.match(await typeIn('alpha'), /^\\alpha$/, 'alpha');
+  assert.match(await typeIn('ab'), /^ab$/, 'plain letters stay letters');
+  noErrors('typed function names');
+});
+
 test('Find Previous (Shift+Enter) and opt-in TeX Find/Replace (#frMath)', async () => {
   await page.evaluate(() => {
     window.mdoksi.editor.commands.setContent({

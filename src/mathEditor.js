@@ -339,6 +339,7 @@ function build() {
     markPlaceholders(); syncFromField(); fitSoon();
   });
   mf.addEventListener('selection-change', markPlaceholders);
+  mf.addEventListener('pointerdown', () => { lbuf = ''; });
   if (mf.shadowRoot) {
     new MutationObserver(markPlaceholders).observe(mf.shadowRoot, { subtree: true, childList: true, characterData: true });
     const st = document.createElement('style');
@@ -348,8 +349,9 @@ function build() {
   mf.addEventListener('keydown', e => {
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), altGr = e.getModifierState && e.getModifierState('AltGraph');
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
+    if (e.key.length !== 1) { if (e.key === 'Backspace') lbuf = lbuf.slice(0, -1); else if (!['Shift', 'Alt', 'Control', 'Meta', 'AltGraph', 'CapsLock'].includes(e.key)) lbuf = ''; }
     if (e.key === 'Enter' && !e.shiftKey) { stop(); apply(); return; }
-    if (e.key === 'Enter' && e.shiftKey) { stop(); newRow(); return; }
+    if (e.key === 'Enter' && e.shiftKey) { stop(); flushWord(); newRow(); return; }
     if (e.key === 'Escape') { stop(); close(); return; }
     if (mod && !e.altKey && k === 'm') { stop(); apply(); return; }
     if (mod && !e.altKey && k === 'h')   /* (with or without Shift: ⌘+H hides the app on a Mac) */ { stop(); mf.executeCommand('moveToSuperscript'); return; }
@@ -360,6 +362,9 @@ function build() {
     // letters as well: on a Mac with a Hungarian layout MathLive guessed some keys wrongly (z / y, accented letters)
     if (e.key.length === 1 && (altGr || (!mod && !e.altKey)) && !/\s/u.test(e.key)) {
       stop();
+      // letters keep the typing shortcuts (lg, sin, tg, sqrt, alpha…: typeLetter)
+      if (/\p{L}/u.test(e.key)) { typeLetter(e.key); return; }
+      flushWord();
       if (e.key === '/') mf.executeCommand(['insert', '/']);                 // a slash is a slash (fraction: the palette)
       else if (e.key === '*') mf.executeCommand(['insert', '\\cdot']);
       else if (e.key === '^') mf.executeCommand('moveToSuperscript');
@@ -503,7 +508,28 @@ function hide() {
   dlg.hidden = true; onApply = onDelete = null; if (favMode) setFavMode(false);
 }
 function close() { const a = onApply; hide(); a && a(null); }
+/* typing shortcuts (lg, sin, tg, sqrt, alpha…): letters are inserted as typed, and a finished name becomes its command */
+let lbuf = '', SHORT = null;
+function shortcuts() {
+  if (SHORT) return SHORT;
+  SHORT = {};
+  for (const [k, v] of Object.entries(mf.inlineShortcuts || {})) if (/^[a-zA-Z]+$/.test(k)) { const t = typeof v === 'string' ? v : v?.value; if (t) SHORT[k] = t; }
+  Object.assign(SHORT, {tg: '\\tg', ctg: '\\ctg', arctg: '\\arctg', arcctg: '\\arcctg', sh: '\\sh', ch: '\\ch', th: '\\th', sqrt: '\\sqrt{#?}'});
+  return SHORT;
+}
+function replaceTail(n, latex) { for (let i = 0; i < n; i++) mf.executeCommand('deleteBackward'); mf.executeCommand(['insert', latex]); }
+function typeLetter(c) {
+  const d = shortcuts(), names = Object.keys(d);
+  mf.executeCommand(['insert', c]); lbuf += c;
+  if (!names.some(n => n.startsWith(lbuf))) {
+    const head = lbuf.slice(0, -1);
+    if (head && d[head]) { replaceTail(lbuf.length, d[head]); mf.executeCommand(['insert', c]); }
+    lbuf = names.some(n => n.startsWith(c)) ? c : '';
+  } else if (d[lbuf] && !names.some(n => n !== lbuf && n.startsWith(lbuf))) { replaceTail(lbuf.length, d[lbuf]); lbuf = ''; }
+}
+function flushWord() { const d = shortcuts(); if (lbuf && d[lbuf]) replaceTail(lbuf.length, d[lbuf]); lbuf = ''; }
 function apply() {
+  flushWord();
   const t = cleanTex();
   const curRaw = editSource === 'tex' ? texBox.value : mf.value;
   const err = t ? (texSyntaxError(t) || (previewTex === curRaw ? previewError : null)) : null;
