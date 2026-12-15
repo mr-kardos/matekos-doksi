@@ -31,8 +31,8 @@ Open **Releases** (right side of the repository's main page). The newest release
 * `Matekos.Doksi_1.3.0_universal.dmg` – Mac (Apple Silicon and Intel)
 
 Send your peers the link to that Releases page. The installation steps are written there in Hungarian and English.
-The release is marked "pre-release" (`prerelease: true` in `.github/workflows/build.yml`) – set it to `false` there,
-or untick it on the release page, when a version is meant for everyone.
+The release is published as a full release, marked "Latest" (`prerelease: false` in `.github/workflows/build.yml`).
+For a test build that is not meant for everyone, set it to `true` there, or tick "pre-release" on the release page.
 
 ## 4. Tell the installed apps
 Only now – when the installers are on the Releases page – change `update.json` (version and message). The
