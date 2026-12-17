@@ -349,6 +349,8 @@ ${pkgs.join('\n')}${pkgs.length ? '\n' : ''}\\usepackage[hidelinks]{hyperref}
   \\mdop{\\sh}{sh}\\mdop{\\ch}{ch}\\mdop{\\th}{th}\\mdop{\\cth}{cth}%
   \\providecommand{\\R}{}\\renewcommand{\\R}{\\mathbb{R}}\\providecommand{\\N}{}\\renewcommand{\\N}{\\mathbb{N}}%
   \\providecommand{\\Z}{}\\renewcommand{\\Z}{\\mathbb{Z}}\\providecommand{\\Q}{}\\renewcommand{\\Q}{\\mathbb{Q}}%
+  \\providecommand{\\imaginaryI}{\\mathrm{i}}\\providecommand{\\imaginaryJ}{\\mathrm{j}}\\providecommand{\\exponentialE}{\\mathrm{e}}%
+  \\providecommand{\\differentialD}{\\mathrm{d}}\\providecommand{\\differencedelta}{\\Delta}%
 }
 \\setlength{\\parindent}{0pt}
 \\setlength{\\parskip}{0.5em}

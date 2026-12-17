@@ -1,4 +1,4 @@
-# Matekos Doksi 1.4.7
+# Matekos Doksi 1.4.8
 
 Document editor (WYSIWYG, print-ready pages) with live inline TeX, the twin of **Matekos Prezi**. Built with
 **TipTap** (text editor), **MathJax 4** (formulas), **MathLive** (visual formula editor) and **Tauri 2**
@@ -277,6 +277,15 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
 * 1.4.7:
   * formula editor: typed function names become their commands, as in Matekos Prezi (`lg` → `\lg`, `ln`, `sin`,
     `cos`, `tg`, `ctg`, `sqrt`, `alpha`…); a finished name is converted as soon as it cannot continue, or on Enter.
+* 1.4.8:
+  * formula editor: only names that stay words are converted while typing (function names such as `sin`, `tg`,
+    `lg`, `log`, `lim`, `max`; `dx`; the units `mm`, `cm`, `dm`, `km`, `kg`, `dkg` as upright text) – no Greek
+    letters, symbols or structures from typed names any more; `<=` → ≤, `>=` → ≥;
+  * formula editor: a letter typed in an index or exponent is no longer joined with the letter before it (`p_i`
+    no longer becomes π); MathLive's `\imaginaryI`, `\exponentialE`, `\differentialD` and `\differencedelta`
+    are written and drawn as plain TeX (they showed as red TeX);
+  * formula palette: the two "…" buttons moved to Egyéb, with a new "Álló szöveg" (upright text, `\text`) button
+    (→ at its end goes back to the formula); the three bracket buttons have their names; ° also among the Greek letters.
 
 ## File format
 
