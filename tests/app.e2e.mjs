@@ -816,6 +816,10 @@ test('formula editor: only words that stay words are converted, no π from p_i, 
   await page.evaluate(() => [...document.querySelectorAll('#mkPal .mk[data-i]')].find(b => b.textContent === 'cm²').click());
   await page.locator('#mdField').pressSequentially('+1', { delay: 20 });
   assert.equal(await page.evaluate(() => document.querySelector('#mdField').value), '2\\text{ cm}^2+1');
+  await page.evaluate(() => { const mf = document.querySelector('#mdField'); mf.value = '20'; mf.focus(); mf.executeCommand('moveToMathfieldEnd'); });
+  await page.evaluate(() => [...document.querySelectorAll('#mkPal .mk[data-i]')].find(b => b.title === 'Celsius-fok').click());
+  await page.locator('#mdField').pressSequentially('+1', { delay: 20 });
+  assert.equal(await page.evaluate(() => document.querySelector('#mdField').value), '20\\degree\\text{C}+1', '°C: the degree sign outside the text, no space before it');
   // the upright text button: \text{…} to type into
   await page.evaluate(() => { const mf = document.querySelector('#mdField'); mf.value = ''; mf.focus(); });
   await tab('Egyéb');
@@ -827,8 +831,8 @@ test('formula editor: only words that stay words are converted, no π from p_i, 
   await page.keyboard.press('Escape');
   await until(() => document.querySelector('#mathDlg').hidden);
   // formulas saved with MathLive's own commands draw (no red TeX)
-  await page.evaluate(() => window.mdoksi.editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'math', attrs: { tex: String.raw`\imaginaryI^2+\exponentialE^x+\int x\,\differentialD x+\differencedelta y`, display: false, wrap: true } }, { type: 'math', attrs: { tex: String.raw`\angle A+\measuredangle B`, display: false, wrap: true } }] }] }));
-  assert.ok(await until(() => { const m = [...document.querySelectorAll('.ProseMirror .math')]; return m.length === 2 && m.every(x => x.querySelector('svg')); }), 'drawn');
+  await page.evaluate(() => window.mdoksi.editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'math', attrs: { tex: String.raw`\imaginaryI^2+\exponentialE^x+\int x\,\differentialD x+\differencedelta y`, display: false, wrap: true } }, { type: 'math', attrs: { tex: String.raw`20\degree\text{C}`, display: false, wrap: true } }, { type: 'math', attrs: { tex: String.raw`2\text{ \degree C}`, display: false, wrap: true } }, { type: 'math', attrs: { tex: String.raw`\angle A+\measuredangle B`, display: false, wrap: true } }] }] }));
+  assert.ok(await until(() => { const m = [...document.querySelectorAll('.ProseMirror .math')]; return m.length === 4 && m.every(x => x.querySelector('svg')); }), 'drawn');
   assert.equal(await page.evaluate(() => document.querySelectorAll('.ProseMirror .math .merr, .ProseMirror .math [data-mjx-error]').length), 0, 'no red TeX');
   const ang = await page.evaluate(() => { const m = [...document.querySelectorAll('.ProseMirror .math')].pop(); return ['2220', '2221', '2222'].map(c => m.querySelectorAll(`[data-c="${c}"]`).length); });
   assert.deepEqual(ang, [0, 0, 2], 'an angle is always drawn as ∢');
