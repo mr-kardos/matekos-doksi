@@ -351,6 +351,7 @@ ${pkgs.join('\n')}${pkgs.length ? '\n' : ''}\\usepackage[hidelinks]{hyperref}
   \\providecommand{\\Z}{}\\renewcommand{\\Z}{\\mathbb{Z}}\\providecommand{\\Q}{}\\renewcommand{\\Q}{\\mathbb{Q}}%
   \\providecommand{\\imaginaryI}{\\mathrm{i}}\\providecommand{\\imaginaryJ}{\\mathrm{j}}\\providecommand{\\exponentialE}{\\mathrm{e}}%
   \\providecommand{\\differentialD}{\\mathrm{d}}\\providecommand{\\differencedelta}{\\Delta}%
+  \\renewcommand{\\angle}{\\sphericalangle}\\renewcommand{\\measuredangle}{\\sphericalangle}%
 }
 \\setlength{\\parindent}{0pt}
 \\setlength{\\parskip}{0.5em}
