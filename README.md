@@ -291,6 +291,10 @@ The installer ends up in `src-tauri/target/release/bundle/`. Development with ho
     new signs: ‰, repeating decimals (a dot over the digit), ℝ₀⁺, ℤ₀⁺, ⇏, ∎, ∦; the text button is "Szöveg";
   * an angle is always drawn as ∢ (`\angle` and `\measuredangle` too, also in older files);
   * unsaved changes when closing: Mégse, Kilépés mentés nélkül, Mentés és kilépés – only the last one red.
+  * the constants e and i are always plain italic letters: `\mathrm{e}`, `\mathrm{i}` (also in pasted TeX and older
+    formulas) and MathLive's `\exponentialE`, `\imaginaryI` become e, i;
+  * "Frissítések keresése" in the File menu is light red while a newer version is out; the update links open the
+    latest release (`…/releases/latest`).
 
 ## File format
 

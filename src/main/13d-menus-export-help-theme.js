@@ -227,7 +227,7 @@ async function windowTheme() {
 }
 themeLabel(); windowTheme();
 if ($('#fVer')) $('#fVer').textContent = 'v' + APP_VERSION;
-$('#fUpdates')?.addEventListener('click', () => { closePops(); openLink('https://github.com/mr-kardos/matekos-doksi/releases'); });
+$('#fUpdates')?.addEventListener('click', () => { closePops(); openLink('https://github.com/mr-kardos/matekos-doksi/releases/latest'); });
 $('#expPdf').addEventListener('click', doPdf);
 $('#expPrint').addEventListener('click', doPrint);
 $('#bZoom').addEventListener('click', e => showPop('popZoom', e.currentTarget));

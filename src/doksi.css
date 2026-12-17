@@ -896,3 +896,8 @@ span.tab .tab-sp{ display:inline-block; height:1px; }
 #picAnchors .pic-anchor svg{ width:calc(13px*var(--inv)); height:calc(13px*var(--inv)); display:block; }
 #picAnchors .pic-anchor .pa-cnt{ position:absolute; right:calc(-4px*var(--inv)); bottom:calc(-4px*var(--inv)); min-width:calc(12px*var(--inv)); height:calc(12px*var(--inv));
   padding:0 calc(2px*var(--inv)); border-radius:99px; background:#b71c1c; color:#fff; border:calc(1px*var(--inv)) solid #fff; font:700 calc(8.5px*var(--inv))/calc(12px*var(--inv)) var(--ui); text-align:center; }
+
+/* "Frissítések keresése" while a newer version is out: the usual light red (the accent) */
+.pitem.has-update{ background:var(--accent); color:var(--on-accent); }
+.pitem.has-update:hover{ background:var(--accent); filter:brightness(1.08); }
+.pitem.has-update .phint{ color:inherit; opacity:.85; }

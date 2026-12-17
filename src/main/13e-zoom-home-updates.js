@@ -127,9 +127,11 @@ async function runUpdateCheck(url) {
   $('#updVer').textContent = u.version + ` (most: ${APP_VERSION})`;
   $('#updMsg').innerHTML = esc(u.message || '').replace(/\n/g, '<br>');
   $('#updBox').hidden = false;
+  // the File menu's "Frissítések keresése" stands out (light red) while a newer version is out
+  const fu = document.getElementById('fUpdates'); if (fu) { fu.classList.add('has-update'); fu.title = 'Új verzió érhető el: ' + u.version; const fv = document.getElementById('fVer'); if (fv) fv.textContent = 'új: v' + u.version; }
   $('#updLater').onclick = () => { $('#updBox').hidden = true; };
   // the notice may only lead to this project's own pages (a changed update.json must not send anyone elsewhere)
-  $('#updGo').onclick = () => { $('#updBox').hidden = true; openLink(/^https:\/\/github\.com\/mr-kardos\/matekos-doksi(\/|$)/.test(u.url || '') ? u.url : 'https://github.com/mr-kardos/matekos-doksi/releases'); };
+  $('#updGo').onclick = () => { $('#updBox').hidden = true; openLink(/^https:\/\/github\.com\/mr-kardos\/matekos-doksi(\/|$)/.test(u.url || '') ? u.url : 'https://github.com/mr-kardos/matekos-doksi/releases/latest'); };
   return true;
 }
 setTimeout(() => runUpdateCheck(), 2500);

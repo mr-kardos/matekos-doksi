@@ -4,7 +4,7 @@ import { Node } from '@tiptap/core';
 import { Plugin, PluginKey, NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { CellSelection } from '@tiptap/pm/tables';
-import { renderInto, isReady, mathReady, mathFontFromCSS } from '../math.js';
+import { renderInto, isReady, mathReady, mathFontFromCSS, uprightEI } from '../math.js';
 
 
 /* ------------------------------------------------------------------ */
@@ -101,7 +101,7 @@ export const MathNode = Node.create({
   addOptions() { return { onEdit: null, onRendered: null, onPreview: null }; },
   addAttributes() {
     return {
-      tex: { default: '', parseHTML: el => el.getAttribute('data-tex') || '' },
+      tex: { default: '', parseHTML: el => uprightEI(el.getAttribute('data-tex') || '') },   // pasted: e, i always italic
       display: { default: false, parseHTML: el => el.getAttribute('data-display') === '1' || el.classList.contains('disp') },
       wrap: { default: false, parseHTML: el => el.getAttribute('data-wrap') === '1' }
     };
@@ -245,7 +245,7 @@ export const MathNode = Node.create({
             }
             const display = m[2] !== undefined || m[6] !== undefined || m[7] !== undefined;
             const rawTex = m[7] !== undefined ? envToTeX(m[7], body) : (m[2] ?? m[4] ?? m[5] ?? m[6] ?? '');
-            const tex = (display ? normalizeEnvsInTeX(rawTex) : rawTex).trim();
+            const tex = uprightEI(display ? normalizeEnvsInTeX(rawTex) : rawTex).trim();
             if (tex) hits.push({ from: pos + m.index, to: pos + m.index + fullLen, tex, display, marks: n.marks });
           }
         });
